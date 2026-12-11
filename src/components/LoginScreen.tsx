@@ -9,6 +9,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   isConfigured: boolean;
@@ -98,26 +99,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <div className="w-full max-w-[430px] bg-white border border-slate-300 rounded-md overflow-hidden shadow-xs">
         {/* Institutional Header Band */}
         <div className="bg-[#1e3a5f] text-white px-6 py-6 text-center border-b border-[#162d4a]">
-          <div className="w-12 h-12 mx-auto mb-3 rounded-md bg-white/10 border border-white/20 flex items-center justify-center">
-            {/* Industrial Isometric Piping Emblem */}
-            <svg
-              viewBox="0 0 36 36"
-              fill="none"
-              className="w-7 h-7 text-white"
-              aria-hidden="true"
-            >
-              <path
-                d="M7 25L18 19L29 25M18 19V7M18 7L12 10.5M18 7L24 10.5"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="18" cy="19" r="3" fill="currentColor" />
-              <circle cx="7" cy="25" r="2.2" fill="currentColor" />
-              <circle cx="29" cy="25" r="2.2" fill="currentColor" />
-            </svg>
-          </div>
+          <img
+            src="/icon-512.png"
+            alt="Logo Control de Materiales IEC Malvinas"
+            className="w-16 h-16 mx-auto mb-3 rounded-xl border border-white/20 shadow-sm object-cover"
+          />
           <h1 className="text-lg font-bold tracking-tight text-white leading-snug">
             Control de Materiales por Isométrico
           </h1>
@@ -271,8 +257,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </form>
         </div>
 
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
-          <span>Almacén de Materiales · Piping</span>
+        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2">
+            <span>Almacén de Materiales · Piping</span>
+            <PWAInstallButton variant="light" />
+          </div>
           <button
             type="button"
             onClick={onOpenConfig}

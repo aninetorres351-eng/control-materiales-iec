@@ -17,6 +17,7 @@ import {
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MaterialsTable } from './components/MaterialsTable';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { UsersManagementModal } from './components/UsersManagementModal';
 import { WorkersModal } from './components/WorkersModal';
@@ -551,6 +552,7 @@ export function App() {
           onClose={() => setIsConfigOpen(false)}
           onConfigured={() => setConfigVersion((v) => v + 1)}
         />
+        <OfflineIndicator />
       </>
     );
   }
@@ -560,13 +562,20 @@ export function App() {
       {/* Enterprise Top Header */}
       <header className="bg-[#1e3a5f] text-white border-b border-[#162d4a]">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">
-              Control de Materiales por Isométrico
-            </h1>
-            <p className="text-xs text-slate-200 tracking-wide">
-              IEC CON PLANTA DE GAS MALVINAS
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/icon-512.png"
+              alt="IEC Malvinas"
+              className="w-9 h-9 rounded-lg border border-white/20 shrink-0 object-cover"
+            />
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-white leading-tight truncate">
+                Control de Materiales por Isométrico
+              </h1>
+              <p className="text-xs text-slate-200 tracking-wide truncate">
+                IEC CON PLANTA DE GAS MALVINAS
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -614,6 +623,8 @@ export function App() {
               <Download className="w-3.5 h-3.5" />
               Exportar a Excel / CSV
             </button>
+
+            <PWAInstallButton variant="header" />
 
             {isAdmin && (
               <button
@@ -938,6 +949,8 @@ export function App() {
           />
         </>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
