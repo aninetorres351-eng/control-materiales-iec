@@ -124,40 +124,48 @@
 
   .a4-labels-grid {
     display: grid !important;
-    grid-template-columns: repeat(3, 1fr) !important;
-    grid-template-rows: repeat(4, 65mm) !important;
-    gap: 3mm !important;
+    grid-template-columns: repeat(2, 75mm) !important;
+    grid-template-rows: repeat(4, 55mm) !important;
+    justify-content: center !important;
+    gap: 6mm !important;
     width: 100% !important;
   }
 
   .a4-label-cell {
-    height: 65mm !important;
-    border: 1px dashed #475569 !important;
+    width: 75mm !important;
+    height: 55mm !important;
+    box-sizing: border-box !important;
+    border: 1px dashed #334155 !important;
+    padding: 3mm 3.5mm !important;
     page-break-inside: avoid;
     break-inside: avoid;
   }
 }
 
-/* Screen preview representation of A4 sheet (3x4 = 12 labels) */
+/* Screen preview representation of A4 sheet (75mm x 55mm, 2x4 = 8 labels) */
 .a4-print-page {
   width: 210mm;
   min-height: 297mm;
   padding: 10mm;
   background: #ffffff;
+  box-sizing: border-box;
 }
 
 .a4-labels-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(4, 65mm);
-  gap: 3mm;
+  grid-template-columns: repeat(2, 75mm);
+  grid-template-rows: repeat(4, 55mm);
+  justify-content: center;
+  gap: 6mm;
 }
 
 .a4-label-cell {
-  height: 65mm;
-  border: 1px dashed #64748b;
+  width: 75mm;
+  height: 55mm;
+  box-sizing: border-box;
+  border: 1px dashed #475569;
   border-radius: 2px;
-  padding: 3mm;
+  padding: 3mm 3.5mm;
   background: #ffffff;
   display: flex;
   flex-direction: column;

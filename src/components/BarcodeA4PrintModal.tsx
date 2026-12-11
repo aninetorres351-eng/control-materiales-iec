@@ -45,24 +45,21 @@ const A4SingleLabel: React.FC<A4SingleLabelProps> = ({ item }) => {
 
   return (
     <div className="a4-label-cell">
-      <div className="w-full text-[8px] font-bold uppercase tracking-wider text-[#1e3a5f] truncate">
+      <div className="w-full text-[12px] font-black uppercase tracking-wide text-[#0f294a] leading-tight text-center truncate">
         IEC PLANTA DE GAS MALVINAS
       </div>
 
-      <div className="w-full flex flex-col items-center justify-center my-0.5 overflow-hidden">
+      <div className="w-full flex flex-col items-center justify-center overflow-hidden">
         <svg ref={svgRef} className="max-w-full h-[46px]" />
-        <div className="font-mono-tabular font-extrabold text-[15px] leading-tight tracking-wider text-slate-950 mt-0.5 truncate max-w-full">
+        <div className="font-mono-tabular font-extrabold text-[16px] leading-tight tracking-wider text-slate-950 mt-0.5 truncate max-w-full">
           {barcodeValue}
         </div>
       </div>
 
-      <div className="w-full space-y-0.5">
-        <p className="text-[9.5px] leading-[1.22] font-medium text-slate-800 line-clamp-3 overflow-hidden break-words">
+      <div className="w-full">
+        <p className="text-[9.5px] leading-[1.2] font-medium text-slate-800 line-clamp-3 overflow-hidden break-words">
           {item.descripcion}
         </p>
-        <div className="text-[9px] font-bold font-mono-tabular uppercase text-slate-700">
-          UND: {item.und || 'UND'}
-        </div>
       </div>
     </div>
   );
@@ -75,8 +72,8 @@ export const BarcodeA4PrintModal: React.FC<BarcodeA4PrintModalProps> = ({
 }) => {
   const pages = useMemo<MasterStockItem[][]>(() => {
     const chunks: MasterStockItem[][] = [];
-    for (let i = 0; i < items.length; i += 12) {
-      chunks.push(items.slice(i, i + 12));
+    for (let i = 0; i < items.length; i += 8) {
+      chunks.push(items.slice(i, i + 8));
     }
     return chunks;
   }, [items]);
@@ -97,10 +94,10 @@ export const BarcodeA4PrintModal: React.FC<BarcodeA4PrintModalProps> = ({
             <ScanBarcode className="w-4 h-4 shrink-0" />
             <div>
               <h2 id="a4-print-modal-title" className="text-sm font-semibold">
-                Vista Previa de Impresión A4 (12 rótulos por hoja)
+                Vista Previa de Impresión A4 (Etiquetas 75mm × 55mm)
               </h2>
               <p className="text-[11px] text-slate-200 font-mono-tabular">
-                {items.length} etiqueta(s) seleccionada(s) · {pages.length} hoja(s) A4 (3 col x 4 filas)
+                {items.length} etiqueta(s) seleccionada(s) · {pages.length} hoja(s) A4 (2 col × 4 filas · 8 por hoja)
               </p>
             </div>
           </div>

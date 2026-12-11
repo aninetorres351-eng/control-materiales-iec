@@ -12,7 +12,8 @@ export function formatFechaRetiro(date: Date = new Date()): string {
   const year = date.getFullYear();
   const hours = pad(date.getHours());
   const minutes = pad(date.getMinutes());
-  return `${day}/${month}/${year} ${hours}:${minutes}`;
+  const seconds = pad(date.getSeconds());
+  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 }
 
 export function formatFechaCorta(date: Date = new Date()): string {
@@ -227,7 +228,7 @@ export function exportWorkbookToXlsx(params: {
     { wch: 12 },
     { wch: 28 },
     { wch: 22 },
-    { wch: 18 },
+    { wch: 22 },
     { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(workbook, wsSalidas, 'Salidas_Isometricos');

@@ -680,7 +680,11 @@ export function App() {
     checkStockOnWithdrawal(row, row.cant_ret, nextEstado);
 
     const shouldFillDate =
-      nextEstado === 'RETIRADO' && (!row.fecha_retiro || !row.fecha_retiro.trim());
+      nextEstado === 'RETIRADO' &&
+      (previousEstado !== 'RETIRADO' ||
+        !row.fecha_retiro ||
+        !row.fecha_retiro.trim() ||
+        !row.fecha_retiro.includes(':'));
     const nextFecha = shouldFillDate ? formatFechaRetiro(new Date()) : row.fecha_retiro;
 
     setMaterials((prev) =>
