@@ -71,6 +71,24 @@ export function matchesCodigoQuery(codigo: string, normalizedQueryLower: string)
   return codeLower.replace(/-/g, '').includes(compactQuery);
 }
 
+export function findMasterItemByCode(
+  masterItems: MasterStockItem[],
+  rawCode: string
+): MasterStockItem | undefined {
+  const clean = normalizeScannerSearch(rawCode).trim();
+  if (!clean) return undefined;
+  const compact = clean.replace(/-/g, '');
+
+  const exact = masterItems.find(
+    (item) => normalizeScannerSearch(item.codigo).trim() === clean
+  );
+  if (exact) return exact;
+
+  return masterItems.find(
+    (item) => normalizeScannerSearch(item.codigo).replace(/-/g, '').trim() === compact
+  );
+}
+
 export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
   ingresos: IngresoAlmacen[];
@@ -147,11 +165,19 @@ export function exportWorkbookToXlsx(params: {
   XLSX.utils.book_append_sheet(workbook, wsIngresos, 'Ingresos');
 
   // Sheet 3: Salidas_Isometricos
+  const codeByDesc = new Map<string, string>();
+  for (const item of masterItems) {
+    if (item.codigo && !codeByDesc.has(item.normalizedDesc)) {
+      codeByDesc.set(item.normalizedDesc, item.codigo);
+    }
+  }
+
   const salidasHeaders = [
     'Hoja',
     'Linea N',
     'Item (Marl)',
     'Diametro (Size)',
+    'CODIGO',
     'Descripcion',
     'Categoria',
     'Cantidad SOLI',
@@ -171,6 +197,7 @@ export function exportWorkbookToXlsx(params: {
       row.linea_n,
       row.item_marl,
       row.diametro_size,
+      codeByDesc.get(row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '',
       row.descripcion,
       row.categoria,
       row.cantidad_soli,
@@ -190,6 +217,7 @@ export function exportWorkbookToXlsx(params: {
     { wch: 20 },
     { wch: 12 },
     { wch: 15 },
+    { wch: 14 },
     { wch: 48 },
     { wch: 16 },
     { wch: 14 },

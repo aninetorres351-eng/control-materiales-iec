@@ -7,6 +7,9 @@ interface MasterStockTableProps {
   items: MasterStockItem[];
   totalCount: number;
   loading: boolean;
+  selectedKeys: string[];
+  onToggleSelectKey: (key: string) => void;
+  onToggleSelectAllVisible: () => void;
   onOpenBarcode: (item: MasterStockItem) => void;
   onClearFilters: () => void;
 }
@@ -15,15 +18,30 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
   items,
   totalCount,
   loading,
+  selectedKeys,
+  onToggleSelectKey,
+  onToggleSelectAllVisible,
   onOpenBarcode,
   onClearFilters,
 }) => {
+  const allVisibleSelected =
+    items.length > 0 && items.every((item) => selectedKeys.includes(item.key));
+
   return (
     <div className="bg-white border border-slate-300 rounded-md overflow-hidden">
-      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-320px)] min-h-[340px]">
+      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-340px)] min-h-[340px]">
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
             <tr>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-center w-10">
+                <input
+                  type="checkbox"
+                  aria-label="Seleccionar todos los materiales visibles para A4"
+                  checked={allVisibleSelected}
+                  onChange={onToggleSelectAllVisible}
+                  className="rounded border-slate-300 cursor-pointer"
+                />
+              </th>
               <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
                 CODIGO
               </th>
@@ -55,7 +73,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
             {loading ? (
               Array.from({ length: 7 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-slate-200 bg-white">
-                  {Array.from({ length: 8 }).map((__, cIdx) => (
+                  {Array.from({ length: 9 }).map((__, cIdx) => (
                     <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                       <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
                     </td>
@@ -64,7 +82,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
               ))
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-6 py-14 text-center bg-white">
+                <td colSpan={9} className="px-6 py-14 text-center bg-white">
                   {totalCount === 0 ? (
                     <div className="max-w-md mx-auto">
                       <Package className="w-9 h-9 text-slate-400 mx-auto mb-3" />
@@ -110,11 +128,26 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       ? 'text-amber-900 bg-yellow-50/70'
                       : 'text-slate-900';
 
+                const isSelected = selectedKeys.includes(item.key);
+
                 return (
                   <tr
                     key={item.key}
-                    className="border-b border-slate-300 odd:bg-white even:bg-slate-50/70 text-[12px] text-slate-900 hover:bg-slate-100/70 transition-colors"
+                    className={`border-b border-slate-300 text-[12px] text-slate-900 transition-colors ${
+                      isSelected
+                        ? 'bg-sky-50/90 hover:bg-sky-100/70'
+                        : 'odd:bg-white even:bg-slate-50/70 hover:bg-slate-100/70'
+                    }`}
                   >
+                    <td className="border-r border-slate-300 px-2.5 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Seleccionar ${item.codigo || item.descripcion}`}
+                        checked={isSelected}
+                        onChange={() => onToggleSelectKey(item.key)}
+                        className="rounded border-slate-400 cursor-pointer"
+                      />
+                    </td>
                     <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular font-bold text-[#1e3a5f] whitespace-nowrap">
                       {item.codigo || <span className="text-slate-400 font-normal">—</span>}
                     </td>

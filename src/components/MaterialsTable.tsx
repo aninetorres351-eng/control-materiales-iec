@@ -15,6 +15,7 @@ import type {
 import {
   computeRestaSalir,
   formatQuantity,
+  normalizeScannerSearch,
   parseNumericInput,
 } from '../utils/formatters';
 import { normalizeMaterialText, roundQty } from '../utils/stockCalculator';
@@ -32,6 +33,7 @@ interface MaterialsTableProps {
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
+  onAssignCodigo: (row: MaterialIsometrico, codigoValue: string) => Promise<boolean>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
   onToggleSelectRow?: (id: number) => void;
   onToggleSelectAll?: () => void;
@@ -50,6 +52,7 @@ interface MaterialRowItemProps {
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
+  onAssignCodigo: (row: MaterialIsometrico, codigoValue: string) => Promise<boolean>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
   onToggleSelect?: (id: number) => void;
 }
@@ -64,11 +67,18 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
+  onAssignCodigo,
   onDeleteRow,
   onToggleSelect,
 }) => {
+  const linkedCodigo = masterStock?.codigo ?? '';
+  const [codigoDraft, setCodigoDraft] = useState<string>(linkedCodigo);
   const [cantDraft, setCantDraft] = useState<string>(formatQuantity(row.cant_ret));
   const [dniDraft, setDniDraft] = useState<string>(row.dni ?? '');
+
+  useEffect(() => {
+    setCodigoDraft(linkedCodigo);
+  }, [linkedCodigo]);
 
   useEffect(() => {
     setCantDraft(formatQuantity(row.cant_ret));
@@ -77,6 +87,18 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   useEffect(() => {
     setDniDraft(row.dni ?? '');
   }, [row.dni]);
+
+  const commitCodigo = async () => {
+    const cleaned = normalizeScannerSearch(codigoDraft).trim();
+    if (!cleaned || cleaned === normalizeScannerSearch(linkedCodigo).trim()) {
+      setCodigoDraft(linkedCodigo);
+      return;
+    }
+    const ok = await onAssignCodigo(row, cleaned);
+    if (!ok) {
+      setCodigoDraft(linkedCodigo);
+    }
+  };
 
   const liveCantRet = cantDraft.trim() === '' ? 0 : parseNumericInput(cantDraft);
   const restaSalir = computeRestaSalir(row.cantidad_soli, liveCantRet);
@@ -145,6 +167,31 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
       {/* 4. Diametro (Size) */}
       <td className="border-r border-slate-300 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
         {row.diametro_size}
+      </td>
+      {/* CODIGO (Master General) */}
+      <td className="border-r border-slate-300 p-0.5 w-[112px]">
+        <input
+          type="text"
+          value={codigoDraft}
+          onChange={(e) => setCodigoDraft(normalizeScannerSearch(e.target.value))}
+          onBlur={() => {
+            void commitCodigo();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commitCodigo();
+            }
+          }}
+          placeholder="Sin código"
+          title={
+            linkedCodigo
+              ? `Código Master: ${linkedCodigo}`
+              : 'Ingresa o escanea un código de Master General para vincular descripción'
+          }
+          aria-label={`Código material fila ${row.id}`}
+          className="w-full h-7 px-1.5 font-mono-tabular text-[11px] font-bold text-[#1e3a5f] bg-white/85 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:bg-white placeholder:text-slate-400 placeholder:font-normal"
+        />
       </td>
       {/* 5. Descripcion */}
       <td
@@ -316,6 +363,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
+  onAssignCodigo,
   onDeleteRow,
   onToggleSelectRow,
   onToggleSelectAll,
@@ -328,6 +376,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'Linea N', align: 'text-left' },
     { label: 'Item (Marl)', align: 'text-center' },
     { label: 'Diametro (Size)', align: 'text-center' },
+    { label: 'CODIGO', align: 'text-left' },
     { label: 'Descripcion', align: 'text-left' },
     { label: 'Categoria', align: 'text-left' },
     { label: 'Cantidad SOLI', align: 'text-right' },
@@ -479,6 +528,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   onUpdateCantRet={onUpdateCantRet}
                   onLookupDni={onLookupDni}
                   onChangeEstado={onChangeEstado}
+                  onAssignCodigo={onAssignCodigo}
                   onDeleteRow={onDeleteRow}
                   onToggleSelect={onToggleSelectRow}
                 />

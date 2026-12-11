@@ -48,6 +48,11 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
   body {
     background: #ffffff !important;
   }
@@ -74,4 +79,91 @@
     margin: 0 auto !important;
     page-break-inside: avoid;
   }
+
+  .a4-print-dialog {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .a4-print-shell {
+    border: none !important;
+    box-shadow: none !important;
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .a4-print-viewport {
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .a4-print-page {
+    width: 190mm !important;
+    min-height: 274mm !important;
+    height: 274mm !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .a4-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .a4-labels-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    grid-template-rows: repeat(4, 65mm) !important;
+    gap: 3mm !important;
+    width: 100% !important;
+  }
+
+  .a4-label-cell {
+    height: 65mm !important;
+    border: 1px dashed #475569 !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
 }
+
+/* Screen preview representation of A4 sheet (3x4 = 12 labels) */
+.a4-print-page {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 10mm;
+  background: #ffffff;
+}
+
+.a4-labels-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, 65mm);
+  gap: 3mm;
+}
+
+.a4-label-cell {
+  height: 65mm;
+  border: 1px dashed #64748b;
+  border-radius: 2px;
+  padding: 3mm;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  text-align: center;
+  overflow: hidden;
+}
+

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertTriangle,
+  CheckSquare,
   Database,
   Download,
   FileSpreadsheet,
@@ -10,6 +11,7 @@ import {
   LogOut,
   PackageCheck,
   PackagePlus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -17,6 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BarcodeA4PrintModal } from './components/BarcodeA4PrintModal';
 import { BarcodeLabelModal } from './components/BarcodeLabelModal';
 import { ClearMenuButton } from './components/ClearMenuButton';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -27,6 +30,11 @@ import { LoginScreen } from './components/LoginScreen';
 import { MasterStockTable } from './components/MasterStockTable';
 import { MaterialsTable } from './components/MaterialsTable';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import {
+  QuickBarcodeDispatchBar,
+  type QuickDispatchRequest,
+  type QuickDispatchResult,
+} from './components/QuickBarcodeDispatchBar';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { UsersManagementModal } from './components/UsersManagementModal';
 import { WorkersModal } from './components/WorkersModal';
@@ -53,6 +61,7 @@ import {
 import {
   computeRestaSalir,
   exportWorkbookToXlsx,
+  findMasterItemByCode,
   formatFechaRetiro,
   formatQuantity,
   matchesCodigoQuery,
@@ -89,6 +98,7 @@ export function App() {
   const [savingRowIds, setSavingRowIds] = useState<Record<number, boolean>>({});
 
   // Salidas Filters
+  const [filterSalidaCodigo, setFilterSalidaCodigo] = useState<string>('');
   const [filterLinea, setFilterLinea] = useState<string>('');
   const [filterDescripcion, setFilterDescripcion] = useState<string>('');
   const [filterDni, setFilterDni] = useState<string>('');
@@ -110,6 +120,8 @@ export function App() {
   const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
   const [isUsersOpen, setIsUsersOpen] = useState<boolean>(false);
   const [barcodeItem, setBarcodeItem] = useState<MasterStockItem | null>(null);
+  const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
+  const [isA4PreviewOpen, setIsA4PreviewOpen] = useState<boolean>(false);
   const [confirmAction, setConfirmAction] = useState<
     'clear-salidas' | 'clear-ingresos' | null
   >(null);
@@ -344,6 +356,8 @@ export function App() {
     setIsImportIngresosOpen(false);
     setIsUsersOpen(false);
     setBarcodeItem(null);
+    setSelectedMasterKeys([]);
+    setIsA4PreviewOpen(false);
     setConfirmAction(null);
     setSalidasSelectionMode(false);
     setSelectedSalidaIds([]);
@@ -379,18 +393,32 @@ export function App() {
   }, [materials]);
 
   const filteredMaterials = useMemo(() => {
+    const qCodigo = filterSalidaCodigo.trim().toLowerCase();
     const qLinea = filterLinea.trim().toLowerCase();
     const qDesc = filterDescripcion.trim().toLowerCase();
     const qDni = filterDni.trim().toLowerCase();
 
     return materials.filter((row) => {
       if (filterEstado !== 'TODOS' && row.estado !== filterEstado) return false;
+      if (qCodigo) {
+        const linkedCodigo =
+          stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo ?? '';
+        if (!matchesCodigoQuery(linkedCodigo, qCodigo)) return false;
+      }
       if (qLinea && !row.linea_n.toLowerCase().includes(qLinea)) return false;
       if (qDesc && !row.descripcion.toLowerCase().includes(qDesc)) return false;
       if (qDni && !row.dni.toLowerCase().includes(qDni)) return false;
       return true;
     });
-  }, [materials, filterLinea, filterDescripcion, filterDni, filterEstado]);
+  }, [
+    materials,
+    stockByDesc,
+    filterSalidaCodigo,
+    filterLinea,
+    filterDescripcion,
+    filterDni,
+    filterEstado,
+  ]);
 
   const salidasSummary = useMemo(() => {
     let porRetirar = 0;
@@ -690,6 +718,205 @@ export function App() {
     }
   };
 
+  const handleAssignCodigoToRow = async (
+    row: MaterialIsometrico,
+    codigoValue: string
+  ): Promise<boolean> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) return false;
+
+    setActionError(null);
+    const matched = findMasterItemByCode(masterItems, codigoValue);
+    if (!matched) {
+      setActionError(
+        `Código "${codigoValue}" no encontrado en Master General (Stock).`
+      );
+      return false;
+    }
+
+    const nextUnidad = matched.und || row.unidad;
+    setRowSaving(row.id, true);
+    const { error } = await supabase
+      .from('materiales_isometrico')
+      .update({
+        descripcion: matched.descripcion,
+        unidad: nextUnidad,
+      })
+      .eq('id', row.id);
+    setRowSaving(row.id, false);
+
+    if (error) {
+      setActionError(
+        `Error al vincular código ${matched.codigo} en fila ${row.id}: ${error.message}`
+      );
+      return false;
+    }
+
+    setMaterials((prev) =>
+      prev.map((m) =>
+        m.id === row.id
+          ? { ...m, descripcion: matched.descripcion, unidad: nextUnidad }
+          : m
+      )
+    );
+    return true;
+  };
+
+  const handleLookupWorkerByDni = async (
+    dni: string
+  ): Promise<Pick<Trabajador, 'dni' | 'nombre' | 'cargo'> | null> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) return null;
+    const clean = dni.trim();
+    if (!clean) return null;
+
+    const { data, error } = await supabase
+      .from('trabajadores')
+      .select('dni, nombre, cargo')
+      .eq('dni', clean)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return data as Pick<Trabajador, 'dni' | 'nombre' | 'cargo'>;
+  };
+
+  const handleQuickBarcodeDispatch = async (
+    req: QuickDispatchRequest
+  ): Promise<QuickDispatchResult> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) {
+      return { ok: false, message: 'Sesión o conexión a Supabase no disponible.' };
+    }
+
+    setActionError(null);
+    const fechaActual = formatFechaRetiro(new Date());
+
+    // Warn if withdrawal exceeds available Master stock (still records cleanly unless blocked)
+    const resultingStock = roundQty(req.masterItem.stockActual - req.cantidad);
+    if (resultingStock < 0) {
+      setStockAlertMessage(
+        `Alerta de Stock: El retiro de "${req.masterItem.descripcion}" supera el STOCK ACTUAL en Master General (Stock resultante: ${formatQuantity(
+          resultingStock
+        )} ${req.masterItem.und}).`
+      );
+    }
+
+    if (req.pendingRow) {
+      const target = req.pendingRow;
+      const nextCantRet = roundQty(target.cant_ret + req.cantidad);
+      const nextEstado: EstadoMaterial =
+        nextCantRet >= target.cantidad_soli || target.cantidad_soli <= 0
+          ? 'RETIRADO'
+          : 'POR RETIRAR';
+
+      const updatePayload: {
+        cant_ret: number;
+        estado: EstadoMaterial;
+        fecha_retiro: string;
+        dni?: string;
+        nombre?: string;
+        cargo?: string;
+      } = {
+        cant_ret: nextCantRet,
+        estado: nextEstado,
+        fecha_retiro: fechaActual,
+      };
+
+      if (req.dni) {
+        updatePayload.dni = req.dni;
+        updatePayload.nombre = req.resolvedWorker?.nombre ?? target.nombre;
+        updatePayload.cargo = req.resolvedWorker?.cargo ?? target.cargo;
+      }
+
+      setRowSaving(target.id, true);
+      const { error } = await supabase
+        .from('materiales_isometrico')
+        .update(updatePayload)
+        .eq('id', target.id);
+      setRowSaving(target.id, false);
+
+      if (error) {
+        return {
+          ok: false,
+          message: `Error al actualizar fila isométrica #${target.id}: ${error.message}`,
+        };
+      }
+
+      setMaterials((prev) =>
+        prev.map((m) => (m.id === target.id ? { ...m, ...updatePayload } : m))
+      );
+
+      return {
+        ok: true,
+        message: `Despacho registrado en Línea ${target.linea_n}: ${formatQuantity(
+          req.cantidad
+        )} ${req.masterItem.und} de ${req.masterItem.codigo || req.masterItem.descripcion}.`,
+      };
+    }
+
+    // Insert new direct dispatch row in materiales_isometrico
+    const newRowPayload = {
+      hoja: '',
+      linea_n: req.lineaN.trim(),
+      item_marl: '',
+      diametro_size: '',
+      descripcion: req.masterItem.descripcion,
+      categoria: 'DESPACHO RAPIDO',
+      cantidad_soli: req.cantidad,
+      unidad: req.masterItem.und,
+      cant_ret: req.cantidad,
+      dni: req.dni,
+      nombre: req.resolvedWorker?.nombre ?? '',
+      cargo: req.resolvedWorker?.cargo ?? '',
+      fecha_retiro: fechaActual,
+      estado: 'RETIRADO' as EstadoMaterial,
+    };
+
+    const { data, error } = await supabase
+      .from('materiales_isometrico')
+      .insert(newRowPayload)
+      .select(
+        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+      )
+      .single();
+
+    if (error) {
+      return {
+        ok: false,
+        message: `Error al registrar salida en Supabase: ${error.message}`,
+      };
+    }
+
+    const inserted = data as MaterialIsometrico;
+    setMaterials((prev) => [
+      ...prev,
+      {
+        ...inserted,
+        hoja: inserted.hoja ?? '',
+        linea_n: inserted.linea_n ?? '',
+        item_marl: inserted.item_marl ?? '',
+        diametro_size: inserted.diametro_size ?? '',
+        descripcion: inserted.descripcion ?? '',
+        categoria: inserted.categoria ?? '',
+        cantidad_soli: Number(inserted.cantidad_soli) || 0,
+        unidad: inserted.unidad ?? '',
+        cant_ret: Number(inserted.cant_ret) || 0,
+        dni: inserted.dni ?? '',
+        nombre: inserted.nombre ?? '',
+        cargo: inserted.cargo ?? '',
+        fecha_retiro: inserted.fecha_retiro ?? '',
+        estado: inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
+      },
+    ]);
+
+    return {
+      ok: true,
+      message: `Salida registrada (${req.masterItem.codigo}): ${formatQuantity(
+        req.cantidad
+      )} ${req.masterItem.und} para Línea ${req.lineaN.trim()}.`,
+    };
+  };
+
   const handleAddSingleIngreso = async (input: NewIngresoInput): Promise<boolean> => {
     const supabase = getSupabaseClient();
     if (!supabase || !currentUser || !isAdmin) return false;
@@ -933,16 +1160,45 @@ export function App() {
   };
 
   const hasSalidasFilters =
+    Boolean(filterSalidaCodigo.trim()) ||
     Boolean(filterLinea.trim()) ||
     Boolean(filterDescripcion.trim()) ||
     Boolean(filterDni.trim()) ||
     filterEstado !== 'TODOS';
 
   const clearSalidasFilters = () => {
+    setFilterSalidaCodigo('');
     setFilterLinea('');
     setFilterDescripcion('');
     setFilterDni('');
     setFilterEstado('TODOS');
+  };
+
+  const selectedMasterItems = useMemo(
+    () => masterItems.filter((item) => selectedMasterKeys.includes(item.key)),
+    [masterItems, selectedMasterKeys]
+  );
+
+  const handleToggleSelectMasterKey = (key: string) => {
+    setSelectedMasterKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleSelectAllVisibleMaster = () => {
+    const visibleKeys = filteredMasterItems.map((i) => i.key);
+    setSelectedMasterKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
+  };
+
+  const handleToggleSelectAllVisibleMaster = () => {
+    const visibleKeys = filteredMasterItems.map((i) => i.key);
+    const allSelected =
+      visibleKeys.length > 0 && visibleKeys.every((k) => selectedMasterKeys.includes(k));
+    if (allSelected) {
+      setSelectedMasterKeys((prev) => prev.filter((k) => !visibleKeys.includes(k)));
+    } else {
+      setSelectedMasterKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
+    }
   };
 
   if (authChecking) {
@@ -1170,11 +1426,46 @@ export function App() {
         {/* TAB 1: SALIDAS (Isométricos) */}
         {activeTab === 'salidas' && (
           <>
+            <QuickBarcodeDispatchBar
+              isConfigured={isConfigured}
+              isAdmin={isAdmin}
+              masterItems={masterItems}
+              materials={materials}
+              distinctLineas={distinctLineas}
+              onLookupWorker={handleLookupWorkerByDni}
+              onRegisterDispatch={handleQuickBarcodeDispatch}
+              onOpenAddWorker={(dni) => {
+                if (!isAdmin) return;
+                setPendingDniRowId(null);
+                setWorkersInitialDni(dni);
+                setIsWorkersOpen(true);
+              }}
+            />
+
             <section
               aria-label="Filtros de salidas isométricas"
               className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
             >
-              <div className="flex-1 min-w-[165px]">
+              <div className="w-36 min-w-[130px]">
+                <label
+                  htmlFor="filter-salida-codigo"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  CODIGO
+                </label>
+                <input
+                  id="filter-salida-codigo"
+                  type="text"
+                  value={filterSalidaCodigo}
+                  onChange={(e) =>
+                    setFilterSalidaCodigo(normalizeScannerSearch(e.target.value))
+                  }
+                  placeholder="MAT00001..."
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                />
+              </div>
+
+              <div className="flex-1 min-w-[155px]">
                 <label
                   htmlFor="filter-linea"
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
@@ -1490,6 +1781,7 @@ export function App() {
               onUpdateCantRet={handleUpdateCantRet}
               onLookupDni={handleLookupDni}
               onChangeEstado={handleChangeEstado}
+              onAssignCodigo={handleAssignCodigoToRow}
               onDeleteRow={isAdmin ? handleDeleteMaterialRow : undefined}
               onToggleSelectRow={handleToggleSelectSalida}
               onToggleSelectAll={handleToggleSelectAllSalidas}
@@ -1690,40 +1982,77 @@ export function App() {
               </div>
             </section>
 
-            <div className="flex flex-wrap items-center gap-2.5 px-1 text-xs text-slate-600 tabular-nums">
-              <span>
-                Materiales consolidados:{' '}
-                <strong className="font-mono-tabular text-slate-900">
-                  {masterSummary.total}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Con stock:{' '}
-                <strong className="font-mono-tabular text-green-900">
-                  {masterSummary.conStock}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Stock bajo:{' '}
-                <strong className="font-mono-tabular text-amber-900">
-                  {masterSummary.stockBajo}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Sin stock:{' '}
-                <strong className="font-mono-tabular text-red-800">
-                  {masterSummary.sinStock}
-                </strong>
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-600 tabular-nums">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span>
+                  Materiales consolidados:{' '}
+                  <strong className="font-mono-tabular text-slate-900">
+                    {masterSummary.total}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Con stock:{' '}
+                  <strong className="font-mono-tabular text-green-900">
+                    {masterSummary.conStock}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Stock bajo:{' '}
+                  <strong className="font-mono-tabular text-amber-900">
+                    {masterSummary.stockBajo}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Sin stock:{' '}
+                  <strong className="font-mono-tabular text-red-800">
+                    {masterSummary.sinStock}
+                  </strong>
+                </span>
+              </div>
+
+              {/* A4 Barcode Print Selection Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={filteredMasterItems.length === 0}
+                  onClick={handleSelectAllVisibleMaster}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  Seleccionar Todos
+                </button>
+
+                <button
+                  type="button"
+                  disabled={selectedMasterKeys.length === 0}
+                  onClick={() => setSelectedMasterKeys([])}
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  Limpiar Selección
+                </button>
+
+                <button
+                  type="button"
+                  disabled={selectedMasterItems.length === 0}
+                  onClick={() => setIsA4PreviewOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir Etiquetas A4 ({selectedMasterItems.length} seleccionadas)
+                </button>
+              </div>
             </div>
 
             <MasterStockTable
               items={filteredMasterItems}
               totalCount={masterItems.length}
               loading={loading}
+              selectedKeys={selectedMasterKeys}
+              onToggleSelectKey={handleToggleSelectMasterKey}
+              onToggleSelectAllVisible={handleToggleSelectAllVisibleMaster}
               onOpenBarcode={setBarcodeItem}
               onClearFilters={() => {
                 setFilterMasterSearch('');
@@ -1737,6 +2066,12 @@ export function App() {
       <BarcodeLabelModal
         item={barcodeItem}
         onClose={() => setBarcodeItem(null)}
+      />
+
+      <BarcodeA4PrintModal
+        isOpen={isA4PreviewOpen}
+        items={selectedMasterItems}
+        onClose={() => setIsA4PreviewOpen(false)}
       />
 
       {/* Admin-only Modals */}
