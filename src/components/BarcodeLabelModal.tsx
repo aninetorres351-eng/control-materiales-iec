@@ -34,7 +34,7 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     } catch {
       // Fallback if value contains characters outside standard CODE128 range
       const sanitized = barcodeValue.replace(/[^\x20-\x7E]/g, '-');
-      JsBarcode(svgRef.current, sanitized || 'MAT-00000', {
+      JsBarcode(svgRef.current, sanitized || 'MAT00000', {
         format: 'CODE128',
         lineColor: '#0f172a',
         width: 2,

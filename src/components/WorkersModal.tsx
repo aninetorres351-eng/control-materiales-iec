@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import type { Trabajador } from '../types/database';
+import { normalizeScannerSearch } from '../utils/formatters';
 
 interface WorkersModalProps {
   isOpen: boolean;
@@ -545,7 +546,7 @@ export const WorkersModal: React.FC<WorkersModalProps> = ({
                   <input
                     type="text"
                     value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    onChange={(e) => setSearchTerm(normalizeScannerSearch(e.target.value))}
                     placeholder="Buscar por DNI, Nombre o Cargo..."
                     className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />

@@ -236,7 +236,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
               <strong className="text-slate-900">CODIGO</strong> viene vacía, se generará
               automáticamente un código correlativo único{' '}
               <span className="font-mono-tabular font-semibold text-[#1e3a5f]">
-                MAT-XXXXX
+                MAT00001
               </span>{' '}
               o se reutilizará el código existente si la Descripción ya está registrada:
             </p>
@@ -286,7 +286,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
             rows={7}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder={`\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\nMAT-00002\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`}
+            placeholder={`\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\nMAT00002\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`}
             className="w-full p-3 text-xs font-mono-tabular border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
           />
 

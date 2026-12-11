@@ -54,6 +54,23 @@ export function computeRestaSalir(cantidadSoli: number, cantRet: number): number
   return Math.round(diff * 1000) / 1000;
 }
 
+/**
+ * Normalizes physical barcode scanner input from Spanish keyboard layouts
+ * where '-' arrives as "'" or "?" and ensures uppercase code formatting.
+ */
+export function normalizeScannerSearch(value: string): string {
+  return value.replace(/['’´?]/g, '-').toUpperCase();
+}
+
+export function matchesCodigoQuery(codigo: string, normalizedQueryLower: string): boolean {
+  if (!normalizedQueryLower) return true;
+  const codeLower = codigo.toLowerCase();
+  if (codeLower.includes(normalizedQueryLower)) return true;
+  const compactQuery = normalizedQueryLower.replace(/-/g, '');
+  if (!compactQuery) return false;
+  return codeLower.replace(/-/g, '').includes(compactQuery);
+}
+
 export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
   ingresos: IngresoAlmacen[];

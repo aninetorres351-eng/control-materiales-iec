@@ -15,6 +15,7 @@ import {
   getSupabaseClient,
 } from '../lib/supabaseClient';
 import type { UsuarioApp } from '../types/database';
+import { normalizeScannerSearch } from '../utils/formatters';
 
 interface UsersManagementModalProps {
   isOpen: boolean;
@@ -390,7 +391,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                 <input
                   type="text"
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onChange={(e) => setSearchTerm(normalizeScannerSearch(e.target.value))}
                   placeholder="Buscar por nombre o correo..."
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                 />

@@ -55,6 +55,8 @@ import {
   exportWorkbookToXlsx,
   formatFechaRetiro,
   formatQuantity,
+  matchesCodigoQuery,
+  normalizeScannerSearch,
 } from './utils/formatters';
 import {
   calculateMasterStock,
@@ -419,7 +421,7 @@ export function App() {
     if (!q) return ingresos;
     return ingresos.filter(
       (row) =>
-        row.codigo.toLowerCase().includes(q) ||
+        matchesCodigoQuery(row.codigo, q) ||
         row.descripcion.toLowerCase().includes(q) ||
         row.documento_guia.toLowerCase().includes(q)
     );
@@ -445,7 +447,7 @@ export function App() {
       }
       if (
         q &&
-        !item.codigo.toLowerCase().includes(q) &&
+        !matchesCodigoQuery(item.codigo, q) &&
         !item.descripcion.toLowerCase().includes(q)
       ) {
         return false;
@@ -1186,7 +1188,7 @@ export function App() {
                     type="text"
                     list="lineas-isometrico-list"
                     value={filterLinea}
-                    onChange={(e) => setFilterLinea(e.target.value)}
+                    onChange={(e) => setFilterLinea(normalizeScannerSearch(e.target.value))}
                     placeholder="Filtrar Linea N..."
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
@@ -1211,7 +1213,9 @@ export function App() {
                     id="filter-descripcion"
                     type="text"
                     value={filterDescripcion}
-                    onChange={(e) => setFilterDescripcion(e.target.value)}
+                    onChange={(e) =>
+                      setFilterDescripcion(normalizeScannerSearch(e.target.value))
+                    }
                     placeholder="Buscar por descripción..."
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
@@ -1229,7 +1233,7 @@ export function App() {
                   id="filter-dni"
                   type="text"
                   value={filterDni}
-                  onChange={(e) => setFilterDni(e.target.value)}
+                  onChange={(e) => setFilterDni(normalizeScannerSearch(e.target.value))}
                   placeholder="Filtrar DNI..."
                   className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                 />
@@ -1516,7 +1520,9 @@ export function App() {
                     id="filter-ingresos"
                     type="text"
                     value={filterIngresoSearch}
-                    onChange={(e) => setFilterIngresoSearch(e.target.value)}
+                    onChange={(e) =>
+                      setFilterIngresoSearch(normalizeScannerSearch(e.target.value))
+                    }
                     placeholder="Buscar código, descripción o guía..."
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
@@ -1619,7 +1625,9 @@ export function App() {
                     id="filter-master"
                     type="text"
                     value={filterMasterSearch}
-                    onChange={(e) => setFilterMasterSearch(e.target.value)}
+                    onChange={(e) =>
+                      setFilterMasterSearch(normalizeScannerSearch(e.target.value))
+                    }
                     placeholder="Buscar por código o descripción..."
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />

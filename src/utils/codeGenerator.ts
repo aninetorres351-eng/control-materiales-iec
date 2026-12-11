@@ -2,10 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
 import { normalizeMaterialText } from './stockCalculator';
 
-const MAT_CODE_REGEX = /^MAT-(\d+)$/i;
+const MAT_CODE_REGEX = /^MAT-?(\d+)$/i;
 
 export function formatMatCode(sequenceNumber: number): string {
-  return `MAT-${String(sequenceNumber).padStart(5, '0')}`;
+  return `MAT${String(sequenceNumber).padStart(5, '0')}`;
 }
 
 export function extractMatSequence(codigo: string | null | undefined): number {

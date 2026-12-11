@@ -10,6 +10,7 @@ import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
 import {
   formatFechaCorta,
   formatQuantity,
+  normalizeScannerSearch,
   parseNumericInput,
 } from '../utils/formatters';
 import { ClearMenuButton } from './ClearMenuButton';
@@ -113,8 +114,8 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               <input
                 type="text"
                 value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                placeholder="Auto (MAT-XXXXX)"
+                onChange={(e) => setCodigo(normalizeScannerSearch(e.target.value))}
+                placeholder="Auto (MAT00001)"
                 className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
               />
             </div>
