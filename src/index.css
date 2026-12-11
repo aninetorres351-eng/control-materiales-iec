@@ -46,3 +46,32 @@
 .excel-grid-scroll::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .barcode-print-dialog {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  .barcode-print-card {
+    border: none !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  .barcode-print-area {
+    border: 1px solid #0f172a !important;
+    margin: 0 auto !important;
+    page-break-inside: avoid;
+  }
+}

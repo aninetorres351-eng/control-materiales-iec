@@ -91,13 +91,13 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                CODIGO
+                CODIGO (opcional)
               </label>
               <input
                 type="text"
                 value={codigo}
                 onChange={(e) => setCodigo(e.target.value)}
-                placeholder="Ej. MAT-001"
+                placeholder="Auto (MAT-XXXXX)"
                 className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
               />
             </div>

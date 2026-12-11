@@ -13,10 +13,13 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { BarcodeLabelModal } from './components/BarcodeLabelModal';
+import { ConfirmModal } from './components/ConfirmModal';
 import { ImportIngresosModal } from './components/ImportIngresosModal';
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
 import { IngresosTable } from './components/IngresosTable';
@@ -38,10 +41,15 @@ import type {
   EstadoStock,
   IngresoAlmacen,
   MainWorkspaceTab,
+  MasterStockItem,
   MaterialIsometrico,
   NewIngresoInput,
   Trabajador,
 } from './types/database';
+import {
+  fetchDatabaseCodeContext,
+  resolveSequentialCodesForBatch,
+} from './utils/codeGenerator';
 import {
   computeRestaSalir,
   exportWorkbookToXlsx,
@@ -99,6 +107,11 @@ export function App() {
   const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
   const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
   const [isUsersOpen, setIsUsersOpen] = useState<boolean>(false);
+  const [barcodeItem, setBarcodeItem] = useState<MasterStockItem | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    'clear-salidas' | 'clear-ingresos' | null
+  >(null);
+  const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
 
   // Notifications
   const [unregisteredAlert, setUnregisteredAlert] =
@@ -320,6 +333,8 @@ export function App() {
     setIsImportOpen(false);
     setIsImportIngresosOpen(false);
     setIsUsersOpen(false);
+    setBarcodeItem(null);
+    setConfirmAction(null);
     setUnregisteredAlert(null);
     setStockAlertMessage(null);
     setActionError(null);
@@ -666,9 +681,18 @@ export function App() {
     if (!supabase || !currentUser || !isAdmin) return false;
 
     setActionError(null);
+
+    const dbContext = await fetchDatabaseCodeContext(supabase);
+    if (dbContext.error) {
+      setActionError(`Error al generar código correlativo: ${dbContext.error}`);
+      return false;
+    }
+
+    const [resolvedInput] = resolveSequentialCodesForBatch([input], dbContext);
+
     const { data, error } = await supabase
       .from('ingresos_almacen')
-      .insert(input)
+      .insert(resolvedInput)
       .select(
         'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
       )
@@ -706,6 +730,73 @@ export function App() {
       return;
     }
     setIngresos((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleDeleteMaterialRow = async (row: MaterialIsometrico) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin) return;
+
+    setActionError(null);
+    setRowSaving(row.id, true);
+    const { error } = await supabase
+      .from('materiales_isometrico')
+      .delete()
+      .eq('id', row.id);
+    setRowSaving(row.id, false);
+
+    if (error) {
+      setActionError(`Error al eliminar fila ${row.id}: ${error.message}`);
+      return;
+    }
+
+    setUnregisteredAlert((prev) => (prev?.rowId === row.id ? null : prev));
+    setMaterials((prev) => prev.filter((item) => item.id !== row.id));
+  };
+
+  const handleConfirmBulkClear = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin || !confirmAction) return;
+
+    setConfirmLoading(true);
+    setActionError(null);
+
+    if (confirmAction === 'clear-salidas') {
+      const { error } = await supabase
+        .from('materiales_isometrico')
+        .delete()
+        .not('id', 'is', null);
+
+      setConfirmLoading(false);
+      if (error) {
+        setActionError(`Error al vaciar salidas: ${error.message}`);
+        setConfirmAction(null);
+        return;
+      }
+
+      setMaterials([]);
+      setUnregisteredAlert(null);
+      setStockAlertMessage(null);
+      setConfirmAction(null);
+      return;
+    }
+
+    if (confirmAction === 'clear-ingresos') {
+      const { error } = await supabase
+        .from('ingresos_almacen')
+        .delete()
+        .not('id', 'is', null);
+
+      setConfirmLoading(false);
+      if (error) {
+        setActionError(`Error al vaciar ingresos: ${error.message}`);
+        setConfirmAction(null);
+        return;
+      }
+
+      setIngresos([]);
+      setStockAlertMessage(null);
+      setConfirmAction(null);
+    }
   };
 
   const handleOpenAddWorkerForDni = (rowId: number, dni: string) => {
@@ -769,7 +860,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Enterprise Top Header */}
-      <header className="bg-[#1e3a5f] text-white border-b border-[#162d4a]">
+      <header className="bg-[#1e3a5f] text-white border-b border-[#162d4a] no-print">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
@@ -885,7 +976,7 @@ export function App() {
       {/* 3 Main Navigation Tabs below the blue header */}
       <nav
         aria-label="Módulos principales de almacén"
-        className="bg-white border-b border-slate-300"
+        className="bg-white border-b border-slate-300 no-print"
       >
         <div className="max-w-[1680px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto">
           <button
@@ -938,7 +1029,7 @@ export function App() {
         </div>
       </nav>
 
-      <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3">
+      <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3 no-print">
         {/* Fetch / Action Error Banner */}
         {(fetchError || actionError) && (
           <div
@@ -1058,7 +1149,7 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
                 {hasSalidasFilters && (
                   <button
                     type="button"
@@ -1066,6 +1157,17 @@ export function App() {
                     className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Limpiar
+                  </button>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction('clear-salidas')}
+                    disabled={!isConfigured || loading || materials.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Vaciar Salidas / Ejemplos
                   </button>
                 )}
                 <button
@@ -1230,6 +1332,7 @@ export function App() {
               onUpdateCantRet={handleUpdateCantRet}
               onLookupDni={handleLookupDni}
               onChangeEstado={handleChangeEstado}
+              onDeleteRow={isAdmin ? handleDeleteMaterialRow : undefined}
               onOpenImport={() => setIsImportOpen(true)}
               onOpenConfig={() => setIsConfigOpen(true)}
               onClearFilters={clearSalidasFilters}
@@ -1276,14 +1379,25 @@ export function App() {
                 )}
 
                 {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setIsImportIngresosOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    Importar Ingresos (Pegar desde Excel)
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setIsImportIngresosOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      Importar Ingresos (Pegar desde Excel)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction('clear-ingresos')}
+                      disabled={!isConfigured || loading || ingresos.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Vaciar Todos los Ingresos
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -1446,6 +1560,7 @@ export function App() {
               items={filteredMasterItems}
               totalCount={masterItems.length}
               loading={loading}
+              onOpenBarcode={setBarcodeItem}
               onClearFilters={() => {
                 setFilterMasterSearch('');
                 setFilterMasterEstado('TODOS');
@@ -1454,6 +1569,11 @@ export function App() {
           </>
         )}
       </main>
+
+      <BarcodeLabelModal
+        item={barcodeItem}
+        onClose={() => setBarcodeItem(null)}
+      />
 
       {/* Admin-only Modals */}
       {isAdmin && (
@@ -1484,6 +1604,7 @@ export function App() {
 
           <ImportIngresosModal
             isOpen={isImportIngresosOpen}
+            existingIngresos={ingresos}
             onClose={() => setIsImportIngresosOpen(false)}
             onImported={loadAllData}
           />
@@ -1491,6 +1612,30 @@ export function App() {
           <UsersManagementModal
             isOpen={isUsersOpen}
             onClose={() => setIsUsersOpen(false)}
+          />
+
+          <ConfirmModal
+            isOpen={confirmAction !== null}
+            loading={confirmLoading}
+            title={
+              confirmAction === 'clear-salidas'
+                ? 'Vaciar Salidas / Ejemplos'
+                : 'Vaciar Todos los Ingresos'
+            }
+            description={
+              confirmAction === 'clear-salidas'
+                ? `¿Estás seguro de eliminar permanentemente los ${materials.length} registro(s) actuales de la tabla SALIDAS (Isométricos) en Supabase? Esta acción no se puede deshacer.`
+                : `¿Estás seguro de eliminar permanentemente los ${ingresos.length} registro(s) actuales de INGRESOS DE ALMACÉN en Supabase? El stock en Master General se recalculará automáticamente y esta acción no se puede deshacer.`
+            }
+            confirmLabel={
+              confirmAction === 'clear-salidas'
+                ? 'Sí, vaciar salidas'
+                : 'Sí, vaciar ingresos'
+            }
+            onConfirm={handleConfirmBulkClear}
+            onCancel={() => {
+              if (!confirmLoading) setConfirmAction(null);
+            }}
           />
         </>
       )}

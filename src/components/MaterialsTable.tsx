@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   FilterX,
   Loader2,
+  Trash2,
 } from 'lucide-react';
 import type {
   EstadoMaterial,
@@ -29,6 +30,7 @@ interface MaterialsTableProps {
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
+  onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
   onOpenImport: () => void;
   onOpenConfig: () => void;
   onClearFilters: () => void;
@@ -37,19 +39,23 @@ interface MaterialsTableProps {
 interface MaterialRowItemProps {
   row: MaterialIsometrico;
   isSaving: boolean;
+  isAdmin: boolean;
   masterStock?: MasterStockItem;
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
+  onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
 }
 
 const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   row,
   isSaving,
+  isAdmin,
   masterStock,
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
+  onDeleteRow,
 }) => {
   const [cantDraft, setCantDraft] = useState<string>(formatQuantity(row.cant_ret));
   const [dniDraft, setDniDraft] = useState<string>(row.dni ?? '');
@@ -227,7 +233,7 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
         {row.fecha_retiro || <span className="text-slate-400">—</span>}
       </td>
       {/* 15. ESTADO */}
-      <td className="px-1 py-0.5 w-[132px]">
+      <td className={`px-1 py-0.5 w-[132px] ${isAdmin ? 'border-r border-slate-300' : ''}`}>
         <div className="flex items-center gap-1">
           <select
             aria-label={`Estado fila ${row.id}`}
@@ -245,6 +251,21 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
           )}
         </div>
       </td>
+      {isAdmin && (
+        <td className="px-1.5 py-1 text-center w-14">
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => {
+              if (onDeleteRow) void onDeleteRow(row);
+            }}
+            title="Eliminar fila de salida"
+            className="p-1 text-red-700 hover:bg-red-100 rounded transition-colors cursor-pointer disabled:opacity-40"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </td>
+      )}
     </tr>
   );
 };
@@ -260,6 +281,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
+  onDeleteRow,
   onOpenImport,
   onOpenConfig,
   onClearFilters,
@@ -280,6 +302,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'CARGO', align: 'text-left' },
     { label: 'FECHA DE RETIRO', align: 'text-left' },
     { label: 'ESTADO', align: 'text-left' },
+    ...(isAdmin ? [{ label: 'Acción', align: 'text-center' }] : []),
   ];
 
   if (!isConfigured) {
@@ -345,7 +368,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
               ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={15} className="px-6 py-14 text-center bg-white">
+                <td colSpan={columns.length} className="px-6 py-14 text-center bg-white">
                   {totalCount === 0 ? (
                     <div className="max-w-md mx-auto">
                       <FileSpreadsheet className="w-9 h-9 text-slate-400 mx-auto mb-3" />
@@ -394,10 +417,12 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   key={row.id}
                   row={row}
                   isSaving={Boolean(savingRowIds[row.id])}
+                  isAdmin={isAdmin}
                   masterStock={stockByDesc.get(normalizeMaterialText(row.descripcion))}
                   onUpdateCantRet={onUpdateCantRet}
                   onLookupDni={onLookupDni}
                   onChangeEstado={onChangeEstado}
+                  onDeleteRow={onDeleteRow}
                 />
               ))
             )}
