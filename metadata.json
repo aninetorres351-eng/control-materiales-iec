@@ -1,0 +1,6 @@
+{
+  "name": "Control de Materiales por Isométrico - IEC Malvinas",
+  "description": "Sistema empresarial para el control de materiales por isométrico, retiro en almacén y gestión de trabajadores - IEC con Planta de Gas Malvinas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
