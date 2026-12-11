@@ -13,12 +13,12 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { BarcodeLabelModal } from './components/BarcodeLabelModal';
+import { ClearMenuButton } from './components/ClearMenuButton';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ImportIngresosModal } from './components/ImportIngresosModal';
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
@@ -112,6 +112,14 @@ export function App() {
     'clear-salidas' | 'clear-ingresos' | null
   >(null);
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
+
+  // Selection Mode (1 x 1 deletion)
+  const [salidasSelectionMode, setSalidasSelectionMode] = useState<boolean>(false);
+  const [selectedSalidaIds, setSelectedSalidaIds] = useState<number[]>([]);
+  const [deletingSelectedSalidas, setDeletingSelectedSalidas] = useState<boolean>(false);
+  const [ingresosSelectionMode, setIngresosSelectionMode] = useState<boolean>(false);
+  const [selectedIngresoIds, setSelectedIngresoIds] = useState<number[]>([]);
+  const [deletingSelectedIngresos, setDeletingSelectedIngresos] = useState<boolean>(false);
 
   // Notifications
   const [unregisteredAlert, setUnregisteredAlert] =
@@ -335,6 +343,10 @@ export function App() {
     setIsUsersOpen(false);
     setBarcodeItem(null);
     setConfirmAction(null);
+    setSalidasSelectionMode(false);
+    setSelectedSalidaIds([]);
+    setIngresosSelectionMode(false);
+    setSelectedIngresoIds([]);
     setUnregisteredAlert(null);
     setStockAlertMessage(null);
     setActionError(null);
@@ -729,7 +741,56 @@ export function App() {
       setActionError(`Error al eliminar ingreso: ${error.message}`);
       return;
     }
+    setSelectedIngresoIds((prev) => prev.filter((itemId) => itemId !== id));
     setIngresos((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleToggleSelectIngreso = (id: number) => {
+    setSelectedIngresoIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAllIngresos = () => {
+    const visibleIds = filteredIngresos.map((r) => r.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedIngresoIds.includes(id));
+    if (allSelected) {
+      setSelectedIngresoIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedIngresoIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleDeleteSelectedIngresos = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin || selectedIngresoIds.length === 0) {
+      return;
+    }
+
+    setDeletingSelectedIngresos(true);
+    setActionError(null);
+    const deletedIds = new Set<number>();
+
+    for (let i = 0; i < selectedIngresoIds.length; i += 200) {
+      const chunk = selectedIngresoIds.slice(i, i + 200);
+      const { error } = await supabase
+        .from('ingresos_almacen')
+        .delete()
+        .in('id', chunk);
+
+      if (error) {
+        setActionError(`Error al eliminar ingresos seleccionados: ${error.message}`);
+        break;
+      }
+      for (const id of chunk) deletedIds.add(id);
+    }
+
+    if (deletedIds.size > 0) {
+      setIngresos((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+      setSelectedIngresoIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+    }
+    setDeletingSelectedIngresos(false);
   };
 
   const handleDeleteMaterialRow = async (row: MaterialIsometrico) => {
@@ -750,7 +811,56 @@ export function App() {
     }
 
     setUnregisteredAlert((prev) => (prev?.rowId === row.id ? null : prev));
+    setSelectedSalidaIds((prev) => prev.filter((itemId) => itemId !== row.id));
     setMaterials((prev) => prev.filter((item) => item.id !== row.id));
+  };
+
+  const handleToggleSelectSalida = (id: number) => {
+    setSelectedSalidaIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAllSalidas = () => {
+    const visibleIds = filteredMaterials.map((r) => r.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedSalidaIds.includes(id));
+    if (allSelected) {
+      setSelectedSalidaIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedSalidaIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleDeleteSelectedSalidas = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin || selectedSalidaIds.length === 0) {
+      return;
+    }
+
+    setDeletingSelectedSalidas(true);
+    setActionError(null);
+    const deletedIds = new Set<number>();
+
+    for (let i = 0; i < selectedSalidaIds.length; i += 200) {
+      const chunk = selectedSalidaIds.slice(i, i + 200);
+      const { error } = await supabase
+        .from('materiales_isometrico')
+        .delete()
+        .in('id', chunk);
+
+      if (error) {
+        setActionError(`Error al eliminar salidas seleccionadas: ${error.message}`);
+        break;
+      }
+      for (const id of chunk) deletedIds.add(id);
+    }
+
+    if (deletedIds.size > 0) {
+      setMaterials((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+      setSelectedSalidaIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+    }
+    setDeletingSelectedSalidas(false);
   };
 
   const handleConfirmBulkClear = async () => {
@@ -774,6 +884,8 @@ export function App() {
       }
 
       setMaterials([]);
+      setSalidasSelectionMode(false);
+      setSelectedSalidaIds([]);
       setUnregisteredAlert(null);
       setStockAlertMessage(null);
       setConfirmAction(null);
@@ -794,6 +906,8 @@ export function App() {
       }
 
       setIngresos([]);
+      setIngresosSelectionMode(false);
+      setSelectedIngresoIds([]);
       setStockAlertMessage(null);
       setConfirmAction(null);
     }
@@ -1156,18 +1270,7 @@ export function App() {
                     onClick={clearSalidasFilters}
                     className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Limpiar
-                  </button>
-                )}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction('clear-salidas')}
-                    disabled={!isConfigured || loading || materials.length === 0}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Vaciar Salidas / Ejemplos
+                    Limpiar filtros
                   </button>
                 )}
                 <button
@@ -1182,6 +1285,17 @@ export function App() {
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                   Actualizar
                 </button>
+                {isAdmin && (
+                  <ClearMenuButton
+                    disabled={!isConfigured || loading || materials.length === 0}
+                    isSelectionMode={salidasSelectionMode}
+                    onClearAll={() => setConfirmAction('clear-salidas')}
+                    onToggleSelectionMode={() => {
+                      setSalidasSelectionMode((prev) => !prev);
+                      setSelectedSalidaIds([]);
+                    }}
+                  />
+                )}
               </div>
             </section>
 
@@ -1321,18 +1435,60 @@ export function App() {
               </div>
             )}
 
+            {isAdmin && salidasSelectionMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-red-50 border border-red-200 rounded-md text-xs text-red-900">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">Modo eliminar 1 x 1 activo:</span>
+                  <span>
+                    haz clic en el tacho de cada fila o marca casillas para borrar sin recargar.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {selectedSalidaIds.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={deletingSelectedSalidas}
+                      onClick={() => {
+                        void handleDeleteSelectedSalidas();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                    >
+                      {deletingSelectedSalidas && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      Eliminar seleccionados ({selectedSalidaIds.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSalidasSelectionMode(false);
+                      setSelectedSalidaIds([]);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100 border border-red-300 rounded cursor-pointer"
+                  >
+                    Salir
+                  </button>
+                </div>
+              </div>
+            )}
+
             <MaterialsTable
               rows={filteredMaterials}
               totalCount={materials.length}
               loading={loading}
               isConfigured={isConfigured}
               isAdmin={isAdmin}
+              selectionMode={salidasSelectionMode}
+              selectedIds={selectedSalidaIds}
               savingRowIds={savingRowIds}
               stockByDesc={stockByDesc}
               onUpdateCantRet={handleUpdateCantRet}
               onLookupDni={handleLookupDni}
               onChangeEstado={handleChangeEstado}
               onDeleteRow={isAdmin ? handleDeleteMaterialRow : undefined}
+              onToggleSelectRow={handleToggleSelectSalida}
+              onToggleSelectAll={handleToggleSelectAllSalidas}
               onOpenImport={() => setIsImportOpen(true)}
               onOpenConfig={() => setIsConfigOpen(true)}
               onClearFilters={clearSalidasFilters}
@@ -1379,25 +1535,14 @@ export function App() {
                 )}
 
                 {isAdmin && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setIsImportIngresosOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      Importar Ingresos (Pegar desde Excel)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction('clear-ingresos')}
-                      disabled={!isConfigured || loading || ingresos.length === 0}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Vaciar Todos los Ingresos
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => setIsImportIngresosOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Importar Ingresos (Pegar desde Excel)
+                  </button>
                 )}
 
                 <button
@@ -1435,8 +1580,19 @@ export function App() {
               totalCount={ingresos.length}
               loading={loading}
               isAdmin={isAdmin}
+              selectionMode={ingresosSelectionMode}
+              selectedIds={selectedIngresoIds}
+              deletingSelected={deletingSelectedIngresos}
               onAddSingle={handleAddSingleIngreso}
               onDeleteIngreso={handleDeleteIngreso}
+              onToggleSelectionMode={() => {
+                setIngresosSelectionMode((prev) => !prev);
+                setSelectedIngresoIds([]);
+              }}
+              onToggleSelectRow={handleToggleSelectIngreso}
+              onToggleSelectAll={handleToggleSelectAllIngresos}
+              onDeleteSelected={handleDeleteSelectedIngresos}
+              onClearAll={() => setConfirmAction('clear-ingresos')}
               onOpenImport={() => setIsImportIngresosOpen(true)}
               onClearFilters={() => setFilterIngresoSearch('')}
             />

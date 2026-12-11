@@ -12,14 +12,23 @@ import {
   formatQuantity,
   parseNumericInput,
 } from '../utils/formatters';
+import { ClearMenuButton } from './ClearMenuButton';
 
 interface IngresosTableProps {
   rows: IngresoAlmacen[];
   totalCount: number;
   loading: boolean;
   isAdmin: boolean;
+  selectionMode: boolean;
+  selectedIds: number[];
+  deletingSelected: boolean;
   onAddSingle: (input: NewIngresoInput) => Promise<boolean>;
   onDeleteIngreso: (id: number) => Promise<void>;
+  onToggleSelectionMode: () => void;
+  onToggleSelectRow: (id: number) => void;
+  onToggleSelectAll: () => void;
+  onDeleteSelected: () => Promise<void>;
+  onClearAll: () => void;
   onOpenImport: () => void;
   onClearFilters: () => void;
 }
@@ -29,8 +38,16 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   totalCount,
   loading,
   isAdmin,
+  selectionMode,
+  selectedIds,
+  deletingSelected,
   onAddSingle,
   onDeleteIngreso,
+  onToggleSelectionMode,
+  onToggleSelectRow,
+  onToggleSelectAll,
+  onDeleteSelected,
+  onClearAll,
   onOpenImport,
   onClearFilters,
 }) => {
@@ -184,16 +201,59 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
         </form>
       )}
 
-      {isAdmin && !showAddForm && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => setShowAddForm(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Nuevo Ingreso Individual
-          </button>
+      {isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {selectionMode ? (
+            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-900">
+              <span className="font-semibold">
+                Modo eliminar 1 x 1 activo:
+              </span>
+              <span>
+                haz clic en el tacho de cada fila o marca casillas para borrar sin recargar.
+              </span>
+              {selectedIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={deletingSelected}
+                  onClick={() => {
+                    void onDeleteSelected();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                >
+                  {deletingSelected && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Eliminar seleccionados ({selectedIds.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleSelectionMode}
+                className="px-2 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100 border border-red-300 rounded cursor-pointer"
+              >
+                Salir
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            {!showAddForm && (
+              <button
+                type="button"
+                onClick={() => setShowAddForm(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nuevo Ingreso Individual
+              </button>
+            )}
+            <ClearMenuButton
+              disabled={loading || totalCount === 0}
+              isSelectionMode={selectionMode}
+              onClearAll={onClearAll}
+              onToggleSelectionMode={onToggleSelectionMode}
+            />
+          </div>
         </div>
       )}
 
@@ -202,6 +262,20 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
               <tr>
+                {isAdmin && selectionMode && (
+                  <th className="border-r border-[#2d4f7c] px-2 py-2.5 text-center w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Seleccionar todos los ingresos visibles"
+                      checked={
+                        rows.length > 0 &&
+                        rows.every((r) => selectedIds.includes(r.id))
+                      }
+                      onChange={onToggleSelectAll}
+                      className="rounded border-slate-300 cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
                   CODIGO
                 </th>
@@ -231,7 +305,9 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               {loading ? (
                 Array.from({ length: 7 }).map((_, idx) => (
                   <tr key={idx} className="border-b border-slate-200 bg-white">
-                    {Array.from({ length: isAdmin ? 7 : 6 }).map((__, cIdx) => (
+                    {Array.from({
+                      length: isAdmin ? (selectionMode ? 8 : 7) : 6,
+                    }).map((__, cIdx) => (
                       <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                         <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
                       </td>
@@ -241,7 +317,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               ) : rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isAdmin ? 7 : 6}
+                    colSpan={isAdmin ? (selectionMode ? 8 : 7) : 6}
                     className="px-6 py-14 text-center bg-white"
                   >
                     {totalCount === 0 ? (
@@ -284,48 +360,74 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="border-b border-slate-300 odd:bg-white even:bg-slate-50/70 text-[12px] text-slate-900 hover:bg-slate-100/70 transition-colors"
-                  >
-                    <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular whitespace-nowrap">
-                      {row.codigo || <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="border-r border-slate-300 px-2.5 py-2 min-w-[260px]">
-                      {row.descripcion}
-                    </td>
-                    <td className="border-r border-slate-300 px-2.5 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
-                      {row.und || '—'}
-                    </td>
-                    <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
-                      {formatQuantity(row.cant)}
-                    </td>
-                    <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
-                      {row.fecha_ingreso || <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="border-r border-slate-300 last:border-r-0 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
-                      {row.documento_guia || <span className="text-slate-400">—</span>}
-                    </td>
-                    {isAdmin && (
-                      <td className="px-2 py-1.5 text-center">
-                        <button
-                          type="button"
-                          disabled={deletingId === row.id}
-                          onClick={async () => {
-                            setDeletingId(row.id);
-                            await onDeleteIngreso(row.id);
-                            setDeletingId(null);
-                          }}
-                          title="Eliminar ingreso"
-                          className="p-1 text-red-700 hover:bg-red-100 rounded transition-colors cursor-pointer disabled:opacity-40"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                rows.map((row) => {
+                  const isChecked = selectedIds.includes(row.id);
+                  return (
+                    <tr
+                      key={row.id}
+                      className={`border-b border-slate-300 text-[12px] text-slate-900 transition-colors ${
+                        isChecked
+                          ? 'bg-red-50/90 hover:bg-red-100/70'
+                          : 'odd:bg-white even:bg-slate-50/70 hover:bg-slate-100/70'
+                      }`}
+                    >
+                      {isAdmin && selectionMode && (
+                        <td className="border-r border-slate-300 px-2 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Seleccionar ingreso ${row.codigo || row.id}`}
+                            checked={isChecked}
+                            onChange={() => onToggleSelectRow(row.id)}
+                            className="rounded border-slate-400 cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular font-semibold text-[#1e3a5f] whitespace-nowrap">
+                        {row.codigo || <span className="text-slate-400 font-normal">—</span>}
                       </td>
-                    )}
-                  </tr>
-                ))
+                      <td className="border-r border-slate-300 px-2.5 py-2 min-w-[260px]">
+                        {row.descripcion}
+                      </td>
+                      <td className="border-r border-slate-300 px-2.5 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                        {row.und || '—'}
+                      </td>
+                      <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
+                        {formatQuantity(row.cant)}
+                      </td>
+                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                        {row.fecha_ingreso || <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="border-r border-slate-300 last:border-r-0 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                        {row.documento_guia || <span className="text-slate-400">—</span>}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-2 py-1.5 text-center">
+                          <button
+                            type="button"
+                            disabled={deletingId === row.id}
+                            onClick={async () => {
+                              setDeletingId(row.id);
+                              await onDeleteIngreso(row.id);
+                              setDeletingId(null);
+                            }}
+                            title="Eliminar ingreso (1 x 1)"
+                            className={`p-1 rounded transition-colors cursor-pointer disabled:opacity-40 ${
+                              selectionMode
+                                ? 'bg-red-600 text-white hover:bg-red-700 shadow-xs'
+                                : 'text-red-700 hover:bg-red-100'
+                            }`}
+                          >
+                            {deletingId === row.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

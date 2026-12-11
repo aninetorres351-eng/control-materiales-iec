@@ -5,6 +5,7 @@ import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
 import {
   buildIngresoCodeContext,
   fetchDatabaseCodeContext,
+  formatMatCode,
   resolveSequentialCodesForBatch,
 } from '../utils/codeGenerator';
 import { parseExcelTsv } from '../utils/excelParser';
@@ -21,6 +22,11 @@ interface ImportIngresosModalProps {
   onImported: () => Promise<void>;
 }
 
+interface PreviewIngresoItem {
+  row: NewIngresoInput;
+  autoAssigned: boolean;
+}
+
 export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   isOpen,
   existingIngresos,
@@ -34,16 +40,42 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   const [importing, setImporting] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dbCodeContext, setDbCodeContext] = useState<{
+    descToCode: Map<string, string>;
+    maxSequence: number;
+  } | null>(null);
+  const [loadingContext, setLoadingContext] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setRawText('');
-      setDefaultFecha(formatFechaCorta(new Date()));
-      setDefaultDocumento('');
-      setSkipFirstRow(false);
-      setProgressText(null);
-      setErrorMsg(null);
-    }
+    if (!isOpen) return;
+
+    setRawText('');
+    setDefaultFecha(formatFechaCorta(new Date()));
+    setDefaultDocumento('');
+    setSkipFirstRow(false);
+    setProgressText(null);
+    setErrorMsg(null);
+    setDbCodeContext(null);
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    let active = true;
+    setLoadingContext(true);
+    void fetchDatabaseCodeContext(supabase).then((ctx) => {
+      if (!active) return;
+      setLoadingContext(false);
+      if (!ctx.error) {
+        setDbCodeContext({
+          descToCode: ctx.descToCode,
+          maxSequence: ctx.maxSequence,
+        });
+      }
+    });
+
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   const rawParsedIngresos = useMemo<NewIngresoInput[]>(() => {
@@ -92,12 +124,23 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     return items;
   }, [rawText, skipFirstRow, defaultFecha, defaultDocumento]);
 
-  // Live preview with sequential MAT-XXXXX codes resolved against loaded ingresos
-  const previewIngresos = useMemo<NewIngresoInput[]>(() => {
+  const activeCodeContext = useMemo(
+    () => dbCodeContext ?? buildIngresoCodeContext(existingIngresos),
+    [dbCodeContext, existingIngresos]
+  );
+
+  // Live preview with sequential MAT-XXXXX codes resolved immediately from Supabase max(MAT-XXXXX) + 1
+  const previewIngresos = useMemo<PreviewIngresoItem[]>(() => {
     if (rawParsedIngresos.length === 0) return [];
-    const ctx = buildIngresoCodeContext(existingIngresos);
-    return resolveSequentialCodesForBatch(rawParsedIngresos, ctx);
-  }, [rawParsedIngresos, existingIngresos]);
+    const resolved = resolveSequentialCodesForBatch(
+      rawParsedIngresos,
+      activeCodeContext
+    );
+    return resolved.map((row, idx) => ({
+      row,
+      autoAssigned: rawParsedIngresos[idx].codigo.trim().length === 0,
+    }));
+  }, [rawParsedIngresos, activeCodeContext]);
 
   if (!isOpen) return null;
 
@@ -118,16 +161,19 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     setErrorMsg(null);
     setProgressText('Consultando correlativo más alto en Supabase...');
 
-    // Always fetch latest max(MAT-XXXXX) + existing descriptions directly from DB
-    const dbContext = await fetchDatabaseCodeContext(supabase);
-    if (dbContext.error) {
+    // Re-fetch latest max(MAT-XXXXX) + existing descriptions right before insert
+    const latestContext = await fetchDatabaseCodeContext(supabase);
+    if (latestContext.error) {
       setImporting(false);
       setProgressText(null);
-      setErrorMsg(`Error al consultar códigos existentes: ${dbContext.error}`);
+      setErrorMsg(`Error al consultar códigos existentes: ${latestContext.error}`);
       return;
     }
 
-    const resolvedBatch = resolveSequentialCodesForBatch(rawParsedIngresos, dbContext);
+    const resolvedBatch = resolveSequentialCodesForBatch(
+      rawParsedIngresos,
+      latestContext
+    );
 
     const batchSize = 250;
     const totalBatches = Math.ceil(resolvedBatch.length / batchSize);
@@ -255,9 +301,18 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
               Omitir primera fila (si incluye encabezados)
             </label>
 
-            <span className="text-xs font-medium text-slate-700 font-mono-tabular">
-              {previewIngresos.length} ingresos listos para guardar
-            </span>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular text-slate-700">
+              <span>
+                {loadingContext
+                  ? 'Consultando correlativo en Supabase...'
+                  : `Siguiente código disponible: ${formatMatCode(
+                      activeCodeContext.maxSequence + 1
+                    )}`}
+              </span>
+              <span className="font-semibold text-slate-900">
+                {previewIngresos.length} ingresos listos para guardar
+              </span>
+            </div>
           </div>
 
           {errorMsg && (
@@ -291,28 +346,33 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {previewIngresos.slice(0, 60).map((item, idx) => (
+                    {previewIngresos.slice(0, 60).map(({ row, autoAssigned }, idx) => (
                       <tr
                         key={idx}
                         className="border-b border-slate-200 odd:bg-white even:bg-slate-50"
                       >
-                        <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular font-semibold text-[#1e3a5f]">
-                          {item.codigo}
+                        <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular font-semibold text-[#1e3a5f] whitespace-nowrap">
+                          <span>{row.codigo}</span>
+                          {autoAssigned && (
+                            <span className="ml-1.5 inline-block px-1 py-0.5 text-[9px] font-bold bg-sky-100 text-[#1e3a5f] rounded">
+                              AUTO
+                            </span>
+                          )}
                         </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 max-w-[280px] truncate">
-                          {item.descripcion}
+                          {row.descripcion}
                         </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 text-center uppercase">
-                          {item.und}
+                          {row.und}
                         </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 text-right font-mono-tabular font-semibold">
-                          {formatQuantity(item.cant)}
+                          {formatQuantity(row.cant)}
                         </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
-                          {item.fecha_ingreso || '—'}
+                          {row.fecha_ingreso || '—'}
                         </td>
                         <td className="px-2.5 py-1 font-mono-tabular">
-                          {item.documento_guia || '—'}
+                          {row.documento_guia || '—'}
                         </td>
                       </tr>
                     ))}

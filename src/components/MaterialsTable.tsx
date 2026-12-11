@@ -25,12 +25,16 @@ interface MaterialsTableProps {
   loading: boolean;
   isConfigured: boolean;
   isAdmin?: boolean;
+  selectionMode?: boolean;
+  selectedIds?: number[];
   savingRowIds: Record<number, boolean>;
   stockByDesc: Map<string, MasterStockItem>;
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
+  onToggleSelectRow?: (id: number) => void;
+  onToggleSelectAll?: () => void;
   onOpenImport: () => void;
   onOpenConfig: () => void;
   onClearFilters: () => void;
@@ -40,22 +44,28 @@ interface MaterialRowItemProps {
   row: MaterialIsometrico;
   isSaving: boolean;
   isAdmin: boolean;
+  selectionMode: boolean;
+  isChecked: boolean;
   masterStock?: MasterStockItem;
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
+  onToggleSelect?: (id: number) => void;
 }
 
 const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   row,
   isSaving,
   isAdmin,
+  selectionMode,
+  isChecked,
   masterStock,
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
   onDeleteRow,
+  onToggleSelect,
 }) => {
   const [cantDraft, setCantDraft] = useState<string>(formatQuantity(row.cant_ret));
   const [dniDraft, setDniDraft] = useState<string>(row.dni ?? '');
@@ -103,8 +113,23 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
 
   return (
     <tr
-      className={`${rowBgClass} border-b border-slate-300 text-[12px] text-slate-900 transition-colors duration-150 hover:brightness-[0.98]`}
+      className={`${
+        isChecked ? 'bg-red-50' : rowBgClass
+      } border-b border-slate-300 text-[12px] text-slate-900 transition-colors duration-150 hover:brightness-[0.98]`}
     >
+      {isAdmin && selectionMode && (
+        <td className="border-r border-slate-300 px-2 py-1.5 text-center w-10">
+          <input
+            type="checkbox"
+            aria-label={`Seleccionar fila ${row.id}`}
+            checked={isChecked}
+            onChange={() => {
+              if (onToggleSelect) onToggleSelect(row.id);
+            }}
+            className="rounded border-slate-400 cursor-pointer"
+          />
+        </td>
+      )}
       {/* 1. Hoja */}
       <td className="border-r border-slate-300 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
         {row.hoja}
@@ -259,10 +284,18 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
             onClick={() => {
               if (onDeleteRow) void onDeleteRow(row);
             }}
-            title="Eliminar fila de salida"
-            className="p-1 text-red-700 hover:bg-red-100 rounded transition-colors cursor-pointer disabled:opacity-40"
+            title="Eliminar fila de salida (1 x 1)"
+            className={`p-1 rounded transition-colors cursor-pointer disabled:opacity-40 ${
+              selectionMode
+                ? 'bg-red-600 text-white hover:bg-red-700 shadow-xs'
+                : 'text-red-700 hover:bg-red-100'
+            }`}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            {isSaving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="w-3.5 h-3.5" />
+            )}
           </button>
         </td>
       )}
@@ -276,12 +309,16 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   loading,
   isConfigured,
   isAdmin = false,
+  selectionMode = false,
+  selectedIds = [],
   savingRowIds,
   stockByDesc,
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
   onDeleteRow,
+  onToggleSelectRow,
+  onToggleSelectAll,
   onOpenImport,
   onOpenConfig,
   onClearFilters,
@@ -304,6 +341,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'ESTADO', align: 'text-left' },
     ...(isAdmin ? [{ label: 'Acción', align: 'text-center' }] : []),
   ];
+  const totalColSpan = columns.length + (isAdmin && selectionMode ? 1 : 0);
 
   if (!isConfigured) {
     return (
@@ -343,6 +381,23 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
             <tr>
+              {isAdmin && selectionMode && (
+                <th
+                  scope="col"
+                  className="border-r border-[#2d4f7c] px-2 py-2.5 text-center w-10"
+                >
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todas las salidas visibles"
+                    checked={
+                      rows.length > 0 &&
+                      rows.every((r) => selectedIds.includes(r.id))
+                    }
+                    onChange={onToggleSelectAll}
+                    className="rounded border-slate-300 cursor-pointer"
+                  />
+                </th>
+              )}
               {columns.map((col) => (
                 <th
                   key={col.label}
@@ -359,7 +414,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
             {loading ? (
               Array.from({ length: 8 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-slate-200 bg-white">
-                  {columns.map((col, cIdx) => (
+                  {Array.from({ length: totalColSpan }).map((__, cIdx) => (
                     <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                       <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full min-w-[44px]" />
                     </td>
@@ -368,7 +423,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
               ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="px-6 py-14 text-center bg-white">
+                <td colSpan={totalColSpan} className="px-6 py-14 text-center bg-white">
                   {totalCount === 0 ? (
                     <div className="max-w-md mx-auto">
                       <FileSpreadsheet className="w-9 h-9 text-slate-400 mx-auto mb-3" />
@@ -418,11 +473,14 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   row={row}
                   isSaving={Boolean(savingRowIds[row.id])}
                   isAdmin={isAdmin}
+                  selectionMode={selectionMode}
+                  isChecked={selectedIds.includes(row.id)}
                   masterStock={stockByDesc.get(normalizeMaterialText(row.descripcion))}
                   onUpdateCantRet={onUpdateCantRet}
                   onLookupDni={onLookupDni}
                   onChangeEstado={onChangeEstado}
                   onDeleteRow={onDeleteRow}
+                  onToggleSelect={onToggleSelectRow}
                 />
               ))
             )}
