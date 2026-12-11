@@ -122,7 +122,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             Control de Materiales por Isométrico
           </h1>
           <p className="mt-1 text-xs text-slate-200 tracking-wide">
-            IEC CON PLANTA DE GAS MALVINAS
+            Control de Materiales - IEC Malvinas
           </p>
         </div>
 
