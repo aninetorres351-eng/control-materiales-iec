@@ -72,15 +72,16 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({
         auth: { persistSession: false, autoRefreshToken: false },
       });
 
-      const [matRes, trabRes, usrRes] = await Promise.all([
+      const [matRes, trabRes, ingRes, usrRes] = await Promise.all([
         client.from('materiales_isometrico').select('id', { count: 'exact', head: true }),
         client.from('trabajadores').select('id', { count: 'exact', head: true }),
+        client.from('ingresos_almacen').select('id', { count: 'exact', head: true }),
         client.from('usuarios_app').select('id', { count: 'exact', head: true }),
       ]);
 
       saveSupabaseLocalConfig(cleanUrl, cleanKey);
 
-      const tableErrors = [matRes.error, trabRes.error, usrRes.error].filter(
+      const tableErrors = [matRes.error, trabRes.error, ingRes.error, usrRes.error].filter(
         (err) => err && !err.message.toLowerCase().includes('permission denied')
       );
 
@@ -276,7 +277,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({
             <div className="pt-4 border-t border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-800">
-                  SQL para crear tablas (trabajadores, materiales_isometrico y usuarios_app)
+                  SQL para crear tablas (trabajadores, materiales_isometrico, ingresos_almacen y usuarios_app)
                 </span>
                 <button
                   type="button"

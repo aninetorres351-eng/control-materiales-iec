@@ -1,0 +1,315 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
+import { getSupabaseClient } from '../lib/supabaseClient';
+import type { NewIngresoInput } from '../types/database';
+import {
+  formatFechaCorta,
+  formatQuantity,
+  parseNumericInput,
+} from '../utils/formatters';
+
+interface ImportIngresosModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onImported: () => Promise<void>;
+}
+
+export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
+  isOpen,
+  onClose,
+  onImported,
+}) => {
+  const [rawText, setRawText] = useState('');
+  const [defaultFecha, setDefaultFecha] = useState('');
+  const [defaultDocumento, setDefaultDocumento] = useState('');
+  const [skipFirstRow, setSkipFirstRow] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setRawText('');
+      setDefaultFecha(formatFechaCorta(new Date()));
+      setDefaultDocumento('');
+      setSkipFirstRow(false);
+      setErrorMsg(null);
+    }
+  }, [isOpen]);
+
+  const parsedIngresos = useMemo<NewIngresoInput[]>(() => {
+    if (!rawText.trim()) return [];
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\r$/, ''))
+      .filter((line) => line.trim().length > 0);
+
+    const items: NewIngresoInput[] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const cols = lines[i].split('\t').map((c) => c.trim());
+      if (cols.length < 2) continue;
+
+      if (i === 0) {
+        const c0 = (cols[0] ?? '').toLowerCase();
+        const c1 = (cols[1] ?? '').toLowerCase();
+        const c3 = (cols[3] ?? '').toLowerCase();
+        const headerSignal =
+          c0.includes('codigo') ||
+          c0.includes('código') ||
+          c1.includes('descrip') ||
+          c3.includes('cant');
+        if (skipFirstRow || headerSignal) {
+          continue;
+        }
+      }
+
+      const [
+        codigo = '',
+        descripcion = '',
+        und = '',
+        cantRaw = '0',
+        fechaCol = '',
+        docCol = '',
+      ] = cols;
+
+      if (!descripcion && !codigo) continue;
+
+      items.push({
+        codigo,
+        descripcion,
+        und,
+        cant: parseNumericInput(cantRaw),
+        fecha_ingreso: fechaCol || defaultFecha.trim(),
+        documento_guia: docCol || defaultDocumento.trim(),
+      });
+    }
+    return items;
+  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento]);
+
+  if (!isOpen) return null;
+
+  const handleImport = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setErrorMsg('Configura la conexión a Supabase antes de importar.');
+      return;
+    }
+    if (parsedIngresos.length === 0) {
+      setErrorMsg(
+        'No se detectaron filas válidas. Copia desde Excel las columnas: CODIGO, Descripción, Und, Cant.'
+      );
+      return;
+    }
+
+    setImporting(true);
+    setErrorMsg(null);
+
+    const batchSize = 500;
+    for (let i = 0; i < parsedIngresos.length; i += batchSize) {
+      const chunk = parsedIngresos.slice(i, i + batchSize);
+      const { error } = await supabase.from('ingresos_almacen').insert(chunk);
+      if (error) {
+        setImporting(false);
+        setErrorMsg(`Error al insertar ingresos en Supabase: ${error.message}`);
+        return;
+      }
+    }
+
+    setImporting(false);
+    await onImported();
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-ingresos-title"
+    >
+      <div className="bg-white border border-slate-300 rounded-md w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#1e3a5f] text-white">
+          <div className="flex items-center gap-2.5">
+            <FileSpreadsheet className="w-4 h-4 shrink-0" />
+            <h2 id="import-ingresos-title" className="text-base font-semibold">
+              Importar Ingresos (Pegar desde Excel)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar importación de ingresos"
+            className="p-1 text-white/80 hover:text-white rounded transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto space-y-4">
+          <div className="text-xs text-slate-600 space-y-1.5">
+            <p>
+              Copia y pega desde tu hoja de cálculo las{' '}
+              <span className="font-semibold text-slate-900">4 columnas exactas</span>{' '}
+              (o hasta 6 si incluyes Fecha y Documento/Guía):
+            </p>
+            <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded font-mono-tabular text-[11px] text-slate-800 overflow-x-auto whitespace-nowrap">
+              CODIGO &nbsp;|&nbsp; Descripción &nbsp;|&nbsp; Und &nbsp;|&nbsp; Cant. &nbsp;|&nbsp;
+              [Fecha de Ingreso] &nbsp;|&nbsp; [Documento / Guía]
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="ing-default-fecha"
+                className="block text-[11px] font-semibold text-slate-700 mb-1"
+              >
+                Fecha de Ingreso por defecto (si no viene en Excel)
+              </label>
+              <input
+                id="ing-default-fecha"
+                type="text"
+                value={defaultFecha}
+                onChange={(e) => setDefaultFecha(e.target.value)}
+                placeholder="DD/MM/YYYY"
+                className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ing-default-doc"
+                className="block text-[11px] font-semibold text-slate-700 mb-1"
+              >
+                Documento / Guía por defecto (opcional)
+              </label>
+              <input
+                id="ing-default-doc"
+                type="text"
+                value={defaultDocumento}
+                onChange={(e) => setDefaultDocumento(e.target.value)}
+                placeholder="Ej. GR-001-004521"
+                className="w-full px-3 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+              />
+            </div>
+          </div>
+
+          <textarea
+            rows={7}
+            value={rawText}
+            onChange={(e) => setRawText(e.target.value)}
+            placeholder={`MAT-001\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\nMAT-002\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`}
+            className="w-full p-3 text-xs font-mono-tabular border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={skipFirstRow}
+                onChange={(e) => setSkipFirstRow(e.target.checked)}
+                className="rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+              />
+              Omitir primera fila (si incluye encabezados)
+            </label>
+
+            <span className="text-xs font-medium text-slate-700 font-mono-tabular">
+              {parsedIngresos.length} ingresos listos para guardar
+            </span>
+          </div>
+
+          {errorMsg && (
+            <div className="px-3.5 py-2.5 text-xs bg-red-50 border border-red-300 text-red-900 rounded-md">
+              {errorMsg}
+            </div>
+          )}
+
+          {parsedIngresos.length > 0 && (
+            <div className="border border-slate-300 rounded-md overflow-hidden">
+              <div className="max-h-56 overflow-auto">
+                <table className="w-full text-[11px] border-collapse">
+                  <thead className="bg-[#1e3a5f] text-white sticky top-0">
+                    <tr>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                        CODIGO
+                      </th>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                        Descripción
+                      </th>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-center">
+                        Und
+                      </th>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-right">
+                        Cant.
+                      </th>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                        Fecha de Ingreso
+                      </th>
+                      <th className="px-2.5 py-1.5 text-left">Documento / Guía</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedIngresos.slice(0, 60).map((item, idx) => (
+                      <tr
+                        key={idx}
+                        className="border-b border-slate-200 odd:bg-white even:bg-slate-50"
+                      >
+                        <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
+                          {item.codigo || '—'}
+                        </td>
+                        <td className="px-2.5 py-1 border-r border-slate-200 max-w-[280px] truncate">
+                          {item.descripcion}
+                        </td>
+                        <td className="px-2.5 py-1 border-r border-slate-200 text-center uppercase">
+                          {item.und}
+                        </td>
+                        <td className="px-2.5 py-1 border-r border-slate-200 text-right font-mono-tabular font-semibold">
+                          {formatQuantity(item.cant)}
+                        </td>
+                        <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
+                          {item.fecha_ingreso || '—'}
+                        </td>
+                        <td className="px-2.5 py-1 font-mono-tabular">
+                          {item.documento_guia || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {parsedIngresos.length > 60 && (
+                <div className="px-3 py-1.5 bg-slate-50 text-[11px] text-slate-600 border-t border-slate-200">
+                  Mostrando los primeros 60 de {parsedIngresos.length} ingresos detectados.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200/70 border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={importing || parsedIngresos.length === 0}
+            onClick={() => {
+              void handleImport();
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {importing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            Guardar {parsedIngresos.length || ''} Ingresos en Supabase
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

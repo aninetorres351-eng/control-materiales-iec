@@ -2,6 +2,10 @@ export type EstadoMaterial = 'POR RETIRAR' | 'RETIRADO';
 
 export type UserRole = 'admin' | 'despachador';
 
+export type MainWorkspaceTab = 'salidas' | 'ingresos' | 'master';
+
+export type EstadoStock = 'CON STOCK' | 'STOCK BAJO' | 'SIN STOCK';
+
 export interface UsuarioApp {
   id: string;
   nombre: string;
@@ -39,6 +43,31 @@ export interface MaterialIsometrico {
 }
 
 export type NewMaterialInput = Omit<MaterialIsometrico, 'id' | 'created_at'>;
+
+export interface IngresoAlmacen {
+  id: number;
+  codigo: string;
+  descripcion: string;
+  und: string;
+  cant: number;
+  fecha_ingreso: string;
+  documento_guia: string;
+  created_at?: string;
+}
+
+export type NewIngresoInput = Omit<IngresoAlmacen, 'id' | 'created_at'>;
+
+export interface MasterStockItem {
+  key: string;
+  normalizedDesc: string;
+  codigo: string;
+  descripcion: string;
+  und: string;
+  totalIngresado: number;
+  totalSalidas: number;
+  stockActual: number;
+  estadoStock: EstadoStock;
+}
 
 export interface Trabajador {
   id?: number;

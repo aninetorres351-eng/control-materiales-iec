@@ -1,4 +1,9 @@
-import type { MaterialIsometrico } from '../types/database';
+import * as XLSX from 'xlsx';
+import type {
+  IngresoAlmacen,
+  MasterStockItem,
+  MaterialIsometrico,
+} from '../types/database';
 
 export function formatFechaRetiro(date: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -10,14 +15,20 @@ export function formatFechaRetiro(date: Date = new Date()): string {
   return `${day}/${month}/${year} ${hours}:${minutes}`;
 }
 
+export function formatFechaCorta(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const day = pad(date.getDate());
+  const month = pad(date.getMonth() + 1);
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
 export function parseNumericInput(raw: string): number {
   const cleaned = raw.trim().replace(/\s+/g, '');
   if (!cleaned) return 0;
 
-  // Handle European/Latin comma decimal if no dot is present, or thousands separator
   let normalized = cleaned;
   if (cleaned.includes(',') && cleaned.includes('.')) {
-    // Assume comma is thousands separator if dot comes after comma
     if (cleaned.lastIndexOf('.') > cleaned.lastIndexOf(',')) {
       normalized = cleaned.replace(/,/g, '');
     } else {
@@ -43,16 +54,83 @@ export function computeRestaSalir(cantidadSoli: number, cantRet: number): number
   return Math.round(diff * 1000) / 1000;
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? '' : String(value);
-  if (text.includes('"') || text.includes(',') || text.includes(';') || text.includes('\n')) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
-}
+export function exportWorkbookToXlsx(params: {
+  masterItems: MasterStockItem[];
+  ingresos: IngresoAlmacen[];
+  salidas: MaterialIsometrico[];
+  filename?: string;
+}): void {
+  const { masterItems, ingresos, salidas, filename } = params;
 
-export function exportMaterialesToCsv(rows: MaterialIsometrico[], filename?: string): void {
-  const headers = [
+  const workbook = XLSX.utils.book_new();
+
+  // Sheet 1: Master_General
+  const masterHeaders = [
+    'CODIGO',
+    'Descripción',
+    'Und',
+    'TOTAL INGRESADO',
+    'TOTAL SALIDAS',
+    'STOCK ACTUAL',
+    'ESTADO DE STOCK',
+  ];
+  const masterData = [
+    masterHeaders,
+    ...masterItems.map((item) => [
+      item.codigo,
+      item.descripcion,
+      item.und,
+      item.totalIngresado,
+      item.totalSalidas,
+      item.stockActual,
+      item.estadoStock,
+    ]),
+  ];
+  const wsMaster = XLSX.utils.aoa_to_sheet(masterData);
+  wsMaster['!cols'] = [
+    { wch: 16 },
+    { wch: 52 },
+    { wch: 10 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 16 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, wsMaster, 'Master_General');
+
+  // Sheet 2: Ingresos
+  const ingresosHeaders = [
+    'CODIGO',
+    'Descripción',
+    'Und',
+    'Cant.',
+    'Fecha de Ingreso',
+    'Documento / Guía',
+  ];
+  const ingresosData = [
+    ingresosHeaders,
+    ...ingresos.map((row) => [
+      row.codigo,
+      row.descripcion,
+      row.und,
+      row.cant,
+      row.fecha_ingreso,
+      row.documento_guia,
+    ]),
+  ];
+  const wsIngresos = XLSX.utils.aoa_to_sheet(ingresosData);
+  wsIngresos['!cols'] = [
+    { wch: 16 },
+    { wch: 52 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 24 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, wsIngresos, 'Ingresos');
+
+  // Sheet 3: Salidas_Isometricos
+  const salidasHeaders = [
     'Hoja',
     'Linea N',
     'Item (Marl)',
@@ -69,47 +147,55 @@ export function exportMaterialesToCsv(rows: MaterialIsometrico[], filename?: str
     'FECHA DE RETIRO',
     'ESTADO',
   ];
-
-  const csvRows = rows.map((row) => {
-    const resta = computeRestaSalir(row.cantidad_soli, row.cant_ret);
-    return [
+  const salidasData = [
+    salidasHeaders,
+    ...salidas.map((row) => [
       row.hoja,
       row.linea_n,
       row.item_marl,
       row.diametro_size,
       row.descripcion,
       row.categoria,
-      formatQuantity(row.cantidad_soli),
+      row.cantidad_soli,
       row.unidad,
-      formatQuantity(row.cant_ret),
-      formatQuantity(resta),
+      row.cant_ret,
+      computeRestaSalir(row.cantidad_soli, row.cant_ret),
       row.dni,
       row.nombre,
       row.cargo,
       row.fecha_retiro,
       row.estado,
-    ]
-      .map(escapeCsvCell)
-      .join(',');
-  });
-
-  const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...csvRows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
+    ]),
+  ];
+  const wsSalidas = XLSX.utils.aoa_to_sheet(salidasData);
+  wsSalidas['!cols'] = [
+    { wch: 8 },
+    { wch: 20 },
+    { wch: 12 },
+    { wch: 15 },
+    { wch: 48 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 28 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, wsSalidas, 'Salidas_Isometricos');
 
   const now = new Date();
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
     now.getDate()
-  ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(
-    2,
-    '0'
-  )}`;
+  ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
 
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', filename ?? `control_materiales_malvinas_${stamp}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  XLSX.writeFile(
+    workbook,
+    filename ?? `Control_Materiales_IEC_Malvinas_${stamp}.xlsx`
+  );
 }

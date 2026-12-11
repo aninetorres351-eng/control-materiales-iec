@@ -5,8 +5,11 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  Layers,
   Loader2,
   LogOut,
+  PackageCheck,
+  PackagePlus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -14,8 +17,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ImportIngresosModal } from './components/ImportIngresosModal';
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
+import { IngresosTable } from './components/IngresosTable';
 import { LoginScreen } from './components/LoginScreen';
+import { MasterStockTable } from './components/MasterStockTable';
 import { MaterialsTable } from './components/MaterialsTable';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
@@ -29,17 +35,27 @@ import {
 import type {
   AuthSessionProfile,
   EstadoMaterial,
+  EstadoStock,
+  IngresoAlmacen,
+  MainWorkspaceTab,
   MaterialIsometrico,
+  NewIngresoInput,
   Trabajador,
 } from './types/database';
 import {
   computeRestaSalir,
-  exportMaterialesToCsv,
+  exportWorkbookToXlsx,
   formatFechaRetiro,
   formatQuantity,
 } from './utils/formatters';
+import {
+  calculateMasterStock,
+  normalizeMaterialText,
+  roundQty,
+} from './utils/stockCalculator';
 
 type EstadoFilter = 'TODOS' | EstadoMaterial;
+type StockFilter = 'TODOS' | EstadoStock;
 
 interface UnregisteredDniAlert {
   rowId: number;
@@ -48,23 +64,32 @@ interface UnregisteredDniAlert {
 
 export function App() {
   const [configVersion, setConfigVersion] = useState<number>(0);
+  const [activeTab, setActiveTab] = useState<MainWorkspaceTab>('salidas');
 
   // Auth & Role State
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [currentUser, setCurrentUser] = useState<AuthSessionProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Materials State
+  // Materials (Salidas) & Ingresos State
   const [materials, setMaterials] = useState<MaterialIsometrico[]>([]);
+  const [ingresos, setIngresos] = useState<IngresoAlmacen[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [savingRowIds, setSavingRowIds] = useState<Record<number, boolean>>({});
 
-  // Filters
+  // Salidas Filters
   const [filterLinea, setFilterLinea] = useState<string>('');
   const [filterDescripcion, setFilterDescripcion] = useState<string>('');
   const [filterDni, setFilterDni] = useState<string>('');
   const [filterEstado, setFilterEstado] = useState<EstadoFilter>('TODOS');
+
+  // Ingresos Filters
+  const [filterIngresoSearch, setFilterIngresoSearch] = useState<string>('');
+
+  // Master Filters
+  const [filterMasterSearch, setFilterMasterSearch] = useState<string>('');
+  const [filterMasterEstado, setFilterMasterEstado] = useState<StockFilter>('TODOS');
 
   // Modals
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(false);
@@ -72,11 +97,13 @@ export function App() {
   const [workersInitialDni, setWorkersInitialDni] = useState<string>('');
   const [pendingDniRowId, setPendingDniRowId] = useState<number | null>(null);
   const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
+  const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
   const [isUsersOpen, setIsUsersOpen] = useState<boolean>(false);
 
   // Notifications
   const [unregisteredAlert, setUnregisteredAlert] =
     useState<UnregisteredDniAlert | null>(null);
+  const [stockAlertMessage, setStockAlertMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const supabaseConfig = useMemo(() => {
@@ -114,7 +141,6 @@ export function App() {
       return;
     }
 
-    // Dispatcher verification against usuarios_app using parameterized .eq() filters
     let appUser: { nombre: string; email: string; activo: boolean } | null = null;
 
     const byIdRes = await supabase
@@ -196,10 +222,11 @@ export function App() {
     };
   }, [configVersion, resolveSession]);
 
-  const loadMaterials = useCallback(async () => {
+  const loadAllData = useCallback(async () => {
     const supabase = getSupabaseClient();
     if (!supabase || !currentUser) {
       setMaterials([]);
+      setIngresos([]);
       setFetchError(null);
       return;
     }
@@ -207,39 +234,71 @@ export function App() {
     setLoading(true);
     setFetchError(null);
 
-    const { data, error } = await supabase
-      .from('materiales_isometrico')
-      .select(
-        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
-      )
-      .order('id', { ascending: true });
+    const [matRes, ingRes] = await Promise.all([
+      supabase
+        .from('materiales_isometrico')
+        .select(
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+        )
+        .order('id', { ascending: true }),
+      supabase
+        .from('ingresos_almacen')
+        .select(
+          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+        )
+        .order('id', { ascending: false }),
+    ]);
 
-    if (error) {
-      setFetchError(
-        `No se pudo consultar materiales_isometrico: ${error.message}. Verifica las credenciales o tablas en Supabase.`
-      );
+    const errors: string[] = [];
+
+    if (matRes.error) {
+      errors.push(`materiales_isometrico: ${matRes.error.message}`);
       setMaterials([]);
     } else {
-      const normalized: MaterialIsometrico[] = ((data ?? []) as MaterialIsometrico[]).map(
-        (item) => ({
-          ...item,
-          hoja: item.hoja ?? '',
-          linea_n: item.linea_n ?? '',
-          item_marl: item.item_marl ?? '',
-          diametro_size: item.diametro_size ?? '',
-          descripcion: item.descripcion ?? '',
-          categoria: item.categoria ?? '',
-          cantidad_soli: Number(item.cantidad_soli) || 0,
-          unidad: item.unidad ?? '',
-          cant_ret: Number(item.cant_ret) || 0,
-          dni: item.dni ?? '',
-          nombre: item.nombre ?? '',
-          cargo: item.cargo ?? '',
-          fecha_retiro: item.fecha_retiro ?? '',
-          estado: item.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
-        })
+      const normalizedMat: MaterialIsometrico[] = (
+        (matRes.data ?? []) as MaterialIsometrico[]
+      ).map((item) => ({
+        ...item,
+        hoja: item.hoja ?? '',
+        linea_n: item.linea_n ?? '',
+        item_marl: item.item_marl ?? '',
+        diametro_size: item.diametro_size ?? '',
+        descripcion: item.descripcion ?? '',
+        categoria: item.categoria ?? '',
+        cantidad_soli: Number(item.cantidad_soli) || 0,
+        unidad: item.unidad ?? '',
+        cant_ret: Number(item.cant_ret) || 0,
+        dni: item.dni ?? '',
+        nombre: item.nombre ?? '',
+        cargo: item.cargo ?? '',
+        fecha_retiro: item.fecha_retiro ?? '',
+        estado: item.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
+      }));
+      setMaterials(normalizedMat);
+    }
+
+    if (ingRes.error) {
+      errors.push(`ingresos_almacen: ${ingRes.error.message}`);
+      setIngresos([]);
+    } else {
+      const normalizedIng: IngresoAlmacen[] = (
+        (ingRes.data ?? []) as IngresoAlmacen[]
+      ).map((item) => ({
+        ...item,
+        codigo: item.codigo ?? '',
+        descripcion: item.descripcion ?? '',
+        und: item.und ?? '',
+        cant: Number(item.cant) || 0,
+        fecha_ingreso: item.fecha_ingreso ?? '',
+        documento_guia: item.documento_guia ?? '',
+      }));
+      setIngresos(normalizedIng);
+    }
+
+    if (errors.length > 0) {
+      setFetchError(
+        `No se pudieron cargar datos (${errors.join(' | ')}). Verifica el Script SQL en "Configurar Supabase".`
       );
-      setMaterials(normalized);
     }
 
     setLoading(false);
@@ -247,19 +306,22 @@ export function App() {
 
   useEffect(() => {
     if (currentUser) {
-      void loadMaterials();
+      void loadAllData();
     } else {
       setMaterials([]);
+      setIngresos([]);
     }
-  }, [currentUser, loadMaterials, configVersion]);
+  }, [currentUser, loadAllData, configVersion]);
 
   const handleSignOut = async () => {
     const supabase = getSupabaseClient();
     setIsConfigOpen(false);
     setIsWorkersOpen(false);
     setIsImportOpen(false);
+    setIsImportIngresosOpen(false);
     setIsUsersOpen(false);
     setUnregisteredAlert(null);
+    setStockAlertMessage(null);
     setActionError(null);
     if (supabase) {
       await supabase.auth.signOut();
@@ -267,6 +329,18 @@ export function App() {
     setCurrentUser(null);
   };
 
+  // Real-time Master Stock Calculation
+  const { items: masterItems, stockByDesc } = useMemo(
+    () => calculateMasterStock(ingresos, materials),
+    [ingresos, materials]
+  );
+
+  const negativeStockItems = useMemo(
+    () => masterItems.filter((item) => item.stockActual < 0),
+    [masterItems]
+  );
+
+  // Salidas Filters & Summary
   const distinctLineas = useMemo(() => {
     const set = new Set<string>();
     for (const m of materials) {
@@ -289,7 +363,7 @@ export function App() {
     });
   }, [materials, filterLinea, filterDescripcion, filterDni, filterEstado]);
 
-  const summary = useMemo(() => {
+  const salidasSummary = useMemo(() => {
     let porRetirar = 0;
     let retirados = 0;
     let totalSaldo = 0;
@@ -308,9 +382,67 @@ export function App() {
       total: filteredMaterials.length,
       porRetirar,
       retirados,
-      totalSaldo: Math.round(totalSaldo * 1000) / 1000,
+      totalSaldo: roundQty(totalSaldo),
     };
   }, [filteredMaterials]);
+
+  // Ingresos Filters & Summary
+  const filteredIngresos = useMemo(() => {
+    const q = filterIngresoSearch.trim().toLowerCase();
+    if (!q) return ingresos;
+    return ingresos.filter(
+      (row) =>
+        row.codigo.toLowerCase().includes(q) ||
+        row.descripcion.toLowerCase().includes(q) ||
+        row.documento_guia.toLowerCase().includes(q)
+    );
+  }, [ingresos, filterIngresoSearch]);
+
+  const ingresosSummary = useMemo(() => {
+    let totalCant = 0;
+    for (const row of filteredIngresos) {
+      totalCant += Number(row.cant) || 0;
+    }
+    return {
+      count: filteredIngresos.length,
+      totalCant: roundQty(totalCant),
+    };
+  }, [filteredIngresos]);
+
+  // Master Filters & Summary
+  const filteredMasterItems = useMemo(() => {
+    const q = filterMasterSearch.trim().toLowerCase();
+    return masterItems.filter((item) => {
+      if (filterMasterEstado !== 'TODOS' && item.estadoStock !== filterMasterEstado) {
+        return false;
+      }
+      if (
+        q &&
+        !item.codigo.toLowerCase().includes(q) &&
+        !item.descripcion.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [masterItems, filterMasterSearch, filterMasterEstado]);
+
+  const masterSummary = useMemo(() => {
+    let conStock = 0;
+    let stockBajo = 0;
+    let sinStock = 0;
+    for (const item of filteredMasterItems) {
+      if (item.estadoStock === 'CON STOCK') conStock += 1;
+      else if (item.estadoStock === 'STOCK BAJO') stockBajo += 1;
+      else sinStock += 1;
+    }
+    return {
+      total: filteredMasterItems.length,
+      conStock,
+      stockBajo,
+      sinStock,
+    };
+  }, [filteredMasterItems]);
 
   const setRowSaving = (rowId: number, saving: boolean) => {
     setSavingRowIds((prev) => {
@@ -324,6 +456,32 @@ export function App() {
     });
   };
 
+  const checkStockOnWithdrawal = (
+    row: MaterialIsometrico,
+    nextCantRet: number,
+    nextEstado: EstadoMaterial
+  ) => {
+    const masterItem = stockByDesc.get(normalizeMaterialText(row.descripcion));
+    if (!masterItem) return;
+
+    const prevCounted = row.estado === 'RETIRADO' || row.cant_ret > 0 ? row.cant_ret : 0;
+    const nextCounted = nextEstado === 'RETIRADO' || nextCantRet > 0 ? nextCantRet : 0;
+    if (nextCounted <= 0) return;
+
+    const nextTotalSalidas = roundQty(masterItem.totalSalidas - prevCounted + nextCounted);
+    const resultingStock = roundQty(masterItem.totalIngresado - nextTotalSalidas);
+
+    if (resultingStock < 0) {
+      setStockAlertMessage(
+        `Alerta de Stock: El retiro de "${row.descripcion}" supera el STOCK ACTUAL disponible en Master General (Ingresado: ${formatQuantity(
+          masterItem.totalIngresado
+        )}, Salidas totales: ${formatQuantity(nextTotalSalidas)}, Stock resultante: ${formatQuantity(
+          resultingStock
+        )}).`
+      );
+    }
+  };
+
   const handleUpdateCantRet = async (
     row: MaterialIsometrico,
     nextCantRet: number
@@ -333,6 +491,8 @@ export function App() {
 
     setActionError(null);
     const previousCantRet = row.cant_ret;
+
+    checkStockOnWithdrawal(row, nextCantRet, row.estado);
 
     setMaterials((prev) =>
       prev.map((m) => (m.id === row.id ? { ...m, cant_ret: nextCantRet } : m))
@@ -460,6 +620,8 @@ export function App() {
     const previousEstado = row.estado;
     const previousFecha = row.fecha_retiro;
 
+    checkStockOnWithdrawal(row, row.cant_ret, nextEstado);
+
     const shouldFillDate =
       nextEstado === 'RETIRADO' && (!row.fecha_retiro || !row.fecha_retiro.trim());
     const nextFecha = shouldFillDate ? formatFechaRetiro(new Date()) : row.fecha_retiro;
@@ -499,6 +661,53 @@ export function App() {
     }
   };
 
+  const handleAddSingleIngreso = async (input: NewIngresoInput): Promise<boolean> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin) return false;
+
+    setActionError(null);
+    const { data, error } = await supabase
+      .from('ingresos_almacen')
+      .insert(input)
+      .select(
+        'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+      )
+      .single();
+
+    if (error) {
+      setActionError(`Error al registrar ingreso: ${error.message}`);
+      return false;
+    }
+
+    const saved = data as IngresoAlmacen;
+    setIngresos((prev) => [
+      {
+        ...saved,
+        codigo: saved.codigo ?? '',
+        descripcion: saved.descripcion ?? '',
+        und: saved.und ?? '',
+        cant: Number(saved.cant) || 0,
+        fecha_ingreso: saved.fecha_ingreso ?? '',
+        documento_guia: saved.documento_guia ?? '',
+      },
+      ...prev,
+    ]);
+    return true;
+  };
+
+  const handleDeleteIngreso = async (id: number) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !isAdmin) return;
+
+    setActionError(null);
+    const { error } = await supabase.from('ingresos_almacen').delete().eq('id', id);
+    if (error) {
+      setActionError(`Error al eliminar ingreso: ${error.message}`);
+      return;
+    }
+    setIngresos((prev) => prev.filter((item) => item.id !== id));
+  };
+
   const handleOpenAddWorkerForDni = (rowId: number, dni: string) => {
     if (!isAdmin) return;
     setPendingDniRowId(rowId);
@@ -516,13 +725,13 @@ export function App() {
     }
   };
 
-  const hasActiveFilters =
+  const hasSalidasFilters =
     Boolean(filterLinea.trim()) ||
     Boolean(filterDescripcion.trim()) ||
     Boolean(filterDni.trim()) ||
     filterEstado !== 'TODOS';
 
-  const clearFilters = () => {
+  const clearSalidasFilters = () => {
     setFilterLinea('');
     setFilterDescripcion('');
     setFilterDni('');
@@ -616,12 +825,22 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => exportMaterialesToCsv(filteredMaterials)}
-              disabled={filteredMaterials.length === 0}
+              onClick={() =>
+                exportWorkbookToXlsx({
+                  masterItems,
+                  ingresos,
+                  salidas: materials,
+                })
+              }
+              disabled={
+                masterItems.length === 0 &&
+                ingresos.length === 0 &&
+                materials.length === 0
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#284b78] hover:bg-[#325b91] border border-[#3d6ca8] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Exportar a Excel / CSV
+              Exportar a Excel (.xlsx)
             </button>
 
             <PWAInstallButton variant="header" />
@@ -663,221 +882,63 @@ export function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3">
-        {/* Filter Bar */}
-        <section
-          aria-label="Filtros de materiales"
-          className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
-        >
-          <div className="flex-1 min-w-[165px]">
-            <label
-              htmlFor="filter-linea"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              Linea N
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="filter-linea"
-                type="text"
-                list="lineas-isometrico-list"
-                value={filterLinea}
-                onChange={(e) => setFilterLinea(e.target.value)}
-                placeholder="Filtrar Linea N..."
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-              />
-              <datalist id="lineas-isometrico-list">
-                {distinctLineas.map((linea) => (
-                  <option key={linea} value={linea} />
-                ))}
-              </datalist>
-            </div>
-          </div>
-
-          <div className="flex-[1.5] min-w-[210px]">
-            <label
-              htmlFor="filter-descripcion"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              Descripcion
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="filter-descripcion"
-                type="text"
-                value={filterDescripcion}
-                onChange={(e) => setFilterDescripcion(e.target.value)}
-                placeholder="Buscar por descripción..."
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-              />
-            </div>
-          </div>
-
-          <div className="w-40 min-w-[140px]">
-            <label
-              htmlFor="filter-dni"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              DNI
-            </label>
-            <input
-              id="filter-dni"
-              type="text"
-              value={filterDni}
-              onChange={(e) => setFilterDni(e.target.value)}
-              placeholder="Filtrar DNI..."
-              className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-            />
-          </div>
-
-          <div>
-            <span className="block text-[11px] font-semibold text-slate-700 mb-1">
-              Estado
-            </span>
-            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded border border-slate-300">
-              {(
-                [
-                  { value: 'TODOS', label: 'Todos' },
-                  { value: 'POR RETIRAR', label: 'POR RETIRAR' },
-                  { value: 'RETIRADO', label: 'RETIRADO' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setFilterEstado(opt.value)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    filterEstado === opt.value
-                      ? 'bg-[#1e3a5f] text-white'
-                      : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 ml-auto">
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Limpiar
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                void loadMaterials();
-              }}
-              disabled={!isConfigured || loading}
-              title="Recargar datos desde Supabase"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Actualizar
-            </button>
-          </div>
-        </section>
-
-        {/* Unboxed Summary & Visual Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-            <span>
-              Mostrando{' '}
-              <strong className="font-mono-tabular text-slate-900">
-                {summary.total}
-              </strong>{' '}
-              ítems
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Por retirar:{' '}
-              <strong className="font-mono-tabular text-green-900">
-                {summary.porRetirar}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Retirados:{' '}
-              <strong className="font-mono-tabular text-sky-900">
-                {summary.retirados}
-              </strong>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Suma saldo por salir:{' '}
-              <strong className="font-mono-tabular text-amber-900">
-                {formatQuantity(summary.totalSaldo)}
-              </strong>
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-700">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 inline-block bg-green-100 border border-slate-300 rounded-xs" />
-              POR RETIRAR
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 inline-block bg-sky-100 border border-slate-300 rounded-xs" />
-              RETIRADO
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 h-3.5 inline-block bg-yellow-100 border border-slate-300 rounded-xs" />
-              RESTA SALIR &gt; 0
-            </span>
-          </div>
-        </div>
-
-        {/* Unregistered DNI Prompt */}
-        {unregisteredAlert && (
-          <div
-            role="alert"
-            className="bg-amber-50 border border-amber-300 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950"
+      {/* 3 Main Navigation Tabs below the blue header */}
+      <nav
+        aria-label="Módulos principales de almacén"
+        className="bg-white border-b border-slate-300"
+      >
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('salidas')}
+            className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'salidas'
+                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
           >
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>
-                El DNI{' '}
-                <strong className="font-mono-tabular">{unregisteredAlert.dni}</strong>{' '}
-                no está registrado en la tabla{' '}
-                <span className="font-mono-tabular">trabajadores</span>.
-                {!isAdmin && ' Solicita al Administrador registrarlo.'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleOpenAddWorkerForDni(
-                      unregisteredAlert.rowId,
-                      unregisteredAlert.dni
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  Agregar Trabajador (DNI {unregisteredAlert.dni})
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setUnregisteredAlert(null)}
-                aria-label="Descartar aviso"
-                className="p-1 text-amber-800 hover:text-amber-950 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+            <Layers className="w-4 h-4" />
+            SALIDAS (Isométricos)
+            <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
+              ({materials.length})
+            </span>
+          </button>
 
+          <button
+            type="button"
+            onClick={() => setActiveTab('ingresos')}
+            className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'ingresos'
+                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <PackagePlus className="w-4 h-4" />
+            INGRESOS DE ALMACÉN
+            <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
+              ({ingresos.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('master')}
+            className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'master'
+                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+            }`}
+          >
+            <PackageCheck className="w-4 h-4" />
+            MASTER GENERAL (Stock)
+            <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
+              ({masterItems.length})
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3">
         {/* Fetch / Action Error Banner */}
         {(fetchError || actionError) && (
           <div
@@ -899,21 +960,499 @@ export function App() {
           </div>
         )}
 
-        {/* Main Excel-Style Materials Grid */}
-        <MaterialsTable
-          rows={filteredMaterials}
-          totalCount={materials.length}
-          loading={loading}
-          isConfigured={isConfigured}
-          isAdmin={isAdmin}
-          savingRowIds={savingRowIds}
-          onUpdateCantRet={handleUpdateCantRet}
-          onLookupDni={handleLookupDni}
-          onChangeEstado={handleChangeEstado}
-          onOpenImport={() => setIsImportOpen(true)}
-          onOpenConfig={() => setIsConfigOpen(true)}
-          onClearFilters={clearFilters}
-        />
+        {/* TAB 1: SALIDAS (Isométricos) */}
+        {activeTab === 'salidas' && (
+          <>
+            <section
+              aria-label="Filtros de salidas isométricas"
+              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
+            >
+              <div className="flex-1 min-w-[165px]">
+                <label
+                  htmlFor="filter-linea"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  Linea N
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="filter-linea"
+                    type="text"
+                    list="lineas-isometrico-list"
+                    value={filterLinea}
+                    onChange={(e) => setFilterLinea(e.target.value)}
+                    placeholder="Filtrar Linea N..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                  />
+                  <datalist id="lineas-isometrico-list">
+                    {distinctLineas.map((linea) => (
+                      <option key={linea} value={linea} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div className="flex-[1.5] min-w-[210px]">
+                <label
+                  htmlFor="filter-descripcion"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  Descripcion
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="filter-descripcion"
+                    type="text"
+                    value={filterDescripcion}
+                    onChange={(e) => setFilterDescripcion(e.target.value)}
+                    placeholder="Buscar por descripción..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                  />
+                </div>
+              </div>
+
+              <div className="w-40 min-w-[140px]">
+                <label
+                  htmlFor="filter-dni"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  DNI
+                </label>
+                <input
+                  id="filter-dni"
+                  type="text"
+                  value={filterDni}
+                  onChange={(e) => setFilterDni(e.target.value)}
+                  placeholder="Filtrar DNI..."
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                />
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Estado
+                </span>
+                <div className="inline-flex items-center bg-slate-100 p-0.5 rounded border border-slate-300">
+                  {(
+                    [
+                      { value: 'TODOS', label: 'Todos' },
+                      { value: 'POR RETIRAR', label: 'POR RETIRAR' },
+                      { value: 'RETIRADO', label: 'RETIRADO' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setFilterEstado(opt.value)}
+                      className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        filterEstado === opt.value
+                          ? 'bg-[#1e3a5f] text-white'
+                          : 'text-slate-700 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {hasSalidasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearSalidasFilters}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadAllData();
+                  }}
+                  disabled={!isConfigured || loading}
+                  title="Recargar datos desde Supabase"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+              </div>
+            </section>
+
+            {/* Unboxed Summary & Visual Legend */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
+                <span>
+                  Mostrando{' '}
+                  <strong className="font-mono-tabular text-slate-900">
+                    {salidasSummary.total}
+                  </strong>{' '}
+                  ítems
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Por retirar:{' '}
+                  <strong className="font-mono-tabular text-green-900">
+                    {salidasSummary.porRetirar}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Retirados:{' '}
+                  <strong className="font-mono-tabular text-sky-900">
+                    {salidasSummary.retirados}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Suma saldo por salir:{' '}
+                  <strong className="font-mono-tabular text-amber-900">
+                    {formatQuantity(salidasSummary.totalSaldo)}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 inline-block bg-green-100 border border-slate-300 rounded-xs" />
+                  POR RETIRAR
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 inline-block bg-sky-100 border border-slate-300 rounded-xs" />
+                  RETIRADO
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 inline-block bg-yellow-100 border border-slate-300 rounded-xs" />
+                  RESTA SALIR &gt; 0
+                </span>
+              </div>
+            </div>
+
+            {/* Stock Exceeded Alert Banner */}
+            {(stockAlertMessage || negativeStockItems.length > 0) && (
+              <div
+                role="alert"
+                className="bg-red-50 border border-red-300 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      {stockAlertMessage ||
+                        `Alerta de Stock: Hay ${negativeStockItems.length} material(es) cuya suma de retiros supera el STOCK ACTUAL disponible en Master General.`}
+                    </p>
+                    {negativeStockItems.length > 0 && (
+                      <p className="mt-0.5 text-[11px] text-red-800">
+                        Revisa las celdas marcadas en rojo o consulta la pestaña{' '}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('master')}
+                          className="underline font-semibold cursor-pointer"
+                        >
+                          MASTER GENERAL (Stock)
+                        </button>
+                        .
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {stockAlertMessage && (
+                  <button
+                    type="button"
+                    onClick={() => setStockAlertMessage(null)}
+                    aria-label="Descartar alerta de stock"
+                    className="p-1 text-red-700 hover:text-red-950 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Unregistered DNI Prompt */}
+            {unregisteredAlert && (
+              <div
+                role="alert"
+                className="bg-amber-50 border border-amber-300 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    El DNI{' '}
+                    <strong className="font-mono-tabular">
+                      {unregisteredAlert.dni}
+                    </strong>{' '}
+                    no está registrado en la tabla{' '}
+                    <span className="font-mono-tabular">trabajadores</span>.
+                    {!isAdmin && ' Solicita al Administrador registrarlo.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenAddWorkerForDni(
+                          unregisteredAlert.rowId,
+                          unregisteredAlert.dni
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Agregar Trabajador (DNI {unregisteredAlert.dni})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setUnregisteredAlert(null)}
+                    aria-label="Descartar aviso"
+                    className="p-1 text-amber-800 hover:text-amber-950 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <MaterialsTable
+              rows={filteredMaterials}
+              totalCount={materials.length}
+              loading={loading}
+              isConfigured={isConfigured}
+              isAdmin={isAdmin}
+              savingRowIds={savingRowIds}
+              stockByDesc={stockByDesc}
+              onUpdateCantRet={handleUpdateCantRet}
+              onLookupDni={handleLookupDni}
+              onChangeEstado={handleChangeEstado}
+              onOpenImport={() => setIsImportOpen(true)}
+              onOpenConfig={() => setIsConfigOpen(true)}
+              onClearFilters={clearSalidasFilters}
+            />
+          </>
+        )}
+
+        {/* TAB 2: INGRESOS DE ALMACÉN */}
+        {activeTab === 'ingresos' && (
+          <>
+            <section
+              aria-label="Filtros y acciones de ingresos de almacén"
+              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end justify-between gap-3"
+            >
+              <div className="flex-1 min-w-[260px] max-w-lg">
+                <label
+                  htmlFor="filter-ingresos"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  Buscar por CODIGO, Descripción o Documento / Guía
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="filter-ingresos"
+                    type="text"
+                    value={filterIngresoSearch}
+                    onChange={(e) => setFilterIngresoSearch(e.target.value)}
+                    placeholder="Buscar código, descripción o guía..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {filterIngresoSearch.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterIngresoSearch('')}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setIsImportIngresosOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Importar Ingresos (Pegar desde Excel)
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadAllData();
+                  }}
+                  disabled={!isConfigured || loading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+              </div>
+            </section>
+
+            <div className="flex flex-wrap items-center gap-2.5 px-1 text-xs text-slate-600 tabular-nums">
+              <span>
+                Registros de ingreso:{' '}
+                <strong className="font-mono-tabular text-slate-900">
+                  {ingresosSummary.count}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Suma total ingresada (filtrada):{' '}
+                <strong className="font-mono-tabular text-slate-900">
+                  {formatQuantity(ingresosSummary.totalCant)}
+                </strong>
+              </span>
+            </div>
+
+            <IngresosTable
+              rows={filteredIngresos}
+              totalCount={ingresos.length}
+              loading={loading}
+              isAdmin={isAdmin}
+              onAddSingle={handleAddSingleIngreso}
+              onDeleteIngreso={handleDeleteIngreso}
+              onOpenImport={() => setIsImportIngresosOpen(true)}
+              onClearFilters={() => setFilterIngresoSearch('')}
+            />
+          </>
+        )}
+
+        {/* TAB 3: MASTER GENERAL (Stock) */}
+        {activeTab === 'master' && (
+          <>
+            <section
+              aria-label="Filtros de Master General"
+              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
+            >
+              <div className="flex-1 min-w-[240px]">
+                <label
+                  htmlFor="filter-master"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  Buscar material por CODIGO o Descripción
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="filter-master"
+                    type="text"
+                    value={filterMasterSearch}
+                    onChange={(e) => setFilterMasterSearch(e.target.value)}
+                    placeholder="Buscar por código o descripción..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Estado de Stock
+                </span>
+                <div className="inline-flex items-center bg-slate-100 p-0.5 rounded border border-slate-300">
+                  {(
+                    [
+                      { value: 'TODOS', label: 'Todos' },
+                      { value: 'CON STOCK', label: 'CON STOCK' },
+                      { value: 'STOCK BAJO', label: 'STOCK BAJO' },
+                      { value: 'SIN STOCK', label: 'SIN STOCK' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setFilterMasterEstado(opt.value)}
+                      className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        filterMasterEstado === opt.value
+                          ? 'bg-[#1e3a5f] text-white'
+                          : 'text-slate-700 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {(filterMasterSearch.trim() || filterMasterEstado !== 'TODOS') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterMasterSearch('');
+                      setFilterMasterEstado('TODOS');
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadAllData();
+                  }}
+                  disabled={!isConfigured || loading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Actualizar
+                </button>
+              </div>
+            </section>
+
+            <div className="flex flex-wrap items-center gap-2.5 px-1 text-xs text-slate-600 tabular-nums">
+              <span>
+                Materiales consolidados:{' '}
+                <strong className="font-mono-tabular text-slate-900">
+                  {masterSummary.total}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Con stock:{' '}
+                <strong className="font-mono-tabular text-green-900">
+                  {masterSummary.conStock}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Stock bajo:{' '}
+                <strong className="font-mono-tabular text-amber-900">
+                  {masterSummary.stockBajo}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Sin stock:{' '}
+                <strong className="font-mono-tabular text-red-800">
+                  {masterSummary.sinStock}
+                </strong>
+              </span>
+            </div>
+
+            <MasterStockTable
+              items={filteredMasterItems}
+              totalCount={masterItems.length}
+              loading={loading}
+              onClearFilters={() => {
+                setFilterMasterSearch('');
+                setFilterMasterEstado('TODOS');
+              }}
+            />
+          </>
+        )}
       </main>
 
       {/* Admin-only Modals */}
@@ -940,7 +1479,13 @@ export function App() {
           <ImportMaterialsModal
             isOpen={isImportOpen}
             onClose={() => setIsImportOpen(false)}
-            onImported={loadMaterials}
+            onImported={loadAllData}
+          />
+
+          <ImportIngresosModal
+            isOpen={isImportIngresosOpen}
+            onClose={() => setIsImportIngresosOpen(false)}
+            onImported={loadAllData}
           />
 
           <UsersManagementModal

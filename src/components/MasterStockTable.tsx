@@ -1,0 +1,149 @@
+import React from 'react';
+import { FilterX, Package } from 'lucide-react';
+import type { MasterStockItem } from '../types/database';
+import { formatQuantity } from '../utils/formatters';
+
+interface MasterStockTableProps {
+  items: MasterStockItem[];
+  totalCount: number;
+  loading: boolean;
+  onClearFilters: () => void;
+}
+
+export const MasterStockTable: React.FC<MasterStockTableProps> = ({
+  items,
+  totalCount,
+  loading,
+  onClearFilters,
+}) => {
+  return (
+    <div className="bg-white border border-slate-300 rounded-md overflow-hidden">
+      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-320px)] min-h-[340px]">
+        <table className="w-full border-collapse text-left">
+          <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
+            <tr>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+                CODIGO
+              </th>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
+                Descripción
+              </th>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
+                Und
+              </th>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+                TOTAL INGRESADO
+              </th>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+                TOTAL SALIDAS
+              </th>
+              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+                STOCK ACTUAL
+              </th>
+              <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
+                ESTADO DE STOCK
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {loading ? (
+              Array.from({ length: 7 }).map((_, idx) => (
+                <tr key={idx} className="border-b border-slate-200 bg-white">
+                  {Array.from({ length: 7 }).map((__, cIdx) => (
+                    <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
+                      <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : items.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-6 py-14 text-center bg-white">
+                  {totalCount === 0 ? (
+                    <div className="max-w-md mx-auto">
+                      <Package className="w-9 h-9 text-slate-400 mx-auto mb-3" />
+                      <h3 className="text-base font-semibold text-slate-900 mb-1">
+                        Sin materiales consolidados en Master General
+                      </h3>
+                      <p className="text-sm text-slate-600">
+                        Registra o importa materiales en la pestaña{' '}
+                        <strong className="text-slate-800">INGRESOS DE ALMACÉN</strong> para
+                        calcular el stock disponible en tiempo real.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="max-w-md mx-auto">
+                      <FilterX className="w-8 h-8 text-slate-400 mx-auto mb-2.5" />
+                      <h3 className="text-base font-semibold text-slate-900 mb-1">
+                        Ningún material coincide con los filtros
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={onClearFilters}
+                        className="mt-3 inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md transition-colors cursor-pointer"
+                      >
+                        Limpiar Filtros
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ) : (
+              items.map((item) => {
+                const badgeClass =
+                  item.estadoStock === 'CON STOCK'
+                    ? 'bg-green-100 text-green-900 border-green-300'
+                    : item.estadoStock === 'STOCK BAJO'
+                      ? 'bg-yellow-100 text-amber-950 border-yellow-400'
+                      : 'bg-red-100 text-red-900 border-red-300';
+
+                const stockCellClass =
+                  item.stockActual <= 0
+                    ? 'text-red-800 bg-red-50/70'
+                    : item.estadoStock === 'STOCK BAJO'
+                      ? 'text-amber-900 bg-yellow-50/70'
+                      : 'text-slate-900';
+
+                return (
+                  <tr
+                    key={item.key}
+                    className="border-b border-slate-300 odd:bg-white even:bg-slate-50/70 text-[12px] text-slate-900 hover:bg-slate-100/70 transition-colors"
+                  >
+                    <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular whitespace-nowrap">
+                      {item.codigo || <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="border-r border-slate-300 px-2.5 py-2 min-w-[260px] font-medium">
+                      {item.descripcion}
+                    </td>
+                    <td className="border-r border-slate-300 px-2.5 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                      {item.und || '—'}
+                    </td>
+                    <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-medium text-slate-800 whitespace-nowrap">
+                      {formatQuantity(item.totalIngresado)}
+                    </td>
+                    <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-medium text-slate-800 whitespace-nowrap">
+                      {formatQuantity(item.totalSalidas)}
+                    </td>
+                    <td
+                      className={`border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-bold whitespace-nowrap ${stockCellClass}`}
+                    >
+                      {formatQuantity(item.stockActual)}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-center whitespace-nowrap">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[11px] font-bold rounded border ${badgeClass}`}
+                      >
+                        {item.estadoStock}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

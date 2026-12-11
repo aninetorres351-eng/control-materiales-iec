@@ -1,11 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Database, FileSpreadsheet, FilterX, Loader2 } from 'lucide-react';
-import type { EstadoMaterial, MaterialIsometrico } from '../types/database';
+import {
+  AlertTriangle,
+  Database,
+  FileSpreadsheet,
+  FilterX,
+  Loader2,
+} from 'lucide-react';
+import type {
+  EstadoMaterial,
+  MasterStockItem,
+  MaterialIsometrico,
+} from '../types/database';
 import {
   computeRestaSalir,
   formatQuantity,
   parseNumericInput,
 } from '../utils/formatters';
+import { normalizeMaterialText, roundQty } from '../utils/stockCalculator';
 
 interface MaterialsTableProps {
   rows: MaterialIsometrico[];
@@ -14,6 +25,7 @@ interface MaterialsTableProps {
   isConfigured: boolean;
   isAdmin?: boolean;
   savingRowIds: Record<number, boolean>;
+  stockByDesc: Map<string, MasterStockItem>;
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
@@ -25,6 +37,7 @@ interface MaterialsTableProps {
 interface MaterialRowItemProps {
   row: MaterialIsometrico;
   isSaving: boolean;
+  masterStock?: MasterStockItem;
   onUpdateCantRet: (row: MaterialIsometrico, nextCantRet: number) => Promise<void>;
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
@@ -33,6 +46,7 @@ interface MaterialRowItemProps {
 const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   row,
   isSaving,
+  masterStock,
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
@@ -51,6 +65,17 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   const liveCantRet = cantDraft.trim() === '' ? 0 : parseNumericInput(cantDraft);
   const restaSalir = computeRestaSalir(row.cantidad_soli, liveCantRet);
   const highlightResta = restaSalir > 0;
+
+  const previousCounted = row.estado === 'RETIRADO' || row.cant_ret > 0 ? row.cant_ret : 0;
+  const liveCounted = row.estado === 'RETIRADO' || liveCantRet > 0 ? liveCantRet : 0;
+  const projectedStock = masterStock
+    ? roundQty(masterStock.stockActual - (liveCounted - previousCounted))
+    : null;
+  const exceedsStock =
+    masterStock !== undefined &&
+    liveCounted > 0 &&
+    projectedStock !== null &&
+    projectedStock < 0;
 
   const rowBgClass = row.estado === 'RETIRADO' ? 'bg-sky-100' : 'bg-green-100';
 
@@ -110,24 +135,49 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
         {row.unidad}
       </td>
       {/* 9. CANT.RET. */}
-      <td className="border-r border-slate-300 p-0.5 w-[90px]">
-        <input
-          type="number"
-          step="any"
-          min="0"
-          aria-label={`Cantidad retirada fila ${row.id}`}
-          value={cantDraft}
-          onChange={(e) => setCantDraft(e.target.value)}
-          onBlur={() => {
-            void commitCantRet();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.currentTarget.blur();
-            }
-          }}
-          className="w-full h-7 px-1.5 text-right font-mono-tabular text-[12px] font-semibold bg-white/85 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:bg-white"
-        />
+      <td
+        className={`border-r border-slate-300 p-0.5 w-[98px] ${
+          exceedsStock ? 'bg-red-100' : ''
+        }`}
+        title={
+          exceedsStock && masterStock
+            ? `Excede stock en Master General (Ingresado: ${formatQuantity(
+                masterStock.totalIngresado
+              )}, Stock resultante: ${formatQuantity(projectedStock ?? 0)})`
+            : masterStock
+              ? `Stock actual disponible: ${formatQuantity(masterStock.stockActual)}`
+              : undefined
+        }
+      >
+        <div className="flex flex-col gap-0.5">
+          <input
+            type="number"
+            step="any"
+            min="0"
+            aria-label={`Cantidad retirada fila ${row.id}`}
+            value={cantDraft}
+            onChange={(e) => setCantDraft(e.target.value)}
+            onBlur={() => {
+              void commitCantRet();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            className={`w-full h-7 px-1.5 text-right font-mono-tabular text-[12px] font-semibold rounded-sm focus:outline-none focus:ring-2 ${
+              exceedsStock
+                ? 'bg-red-50 border border-red-600 text-red-900 focus:ring-red-600'
+                : 'bg-white/85 border border-slate-300 focus:ring-[#1e3a5f] focus:bg-white'
+            }`}
+          />
+          {exceedsStock && (
+            <span className="inline-flex items-center justify-center gap-0.5 text-[10px] font-bold text-red-800 leading-none py-0.5">
+              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+              Excede stock
+            </span>
+          )}
+        </div>
       </td>
       {/* 10. RESTA SALIR */}
       <td
@@ -206,6 +256,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   isConfigured,
   isAdmin = false,
   savingRowIds,
+  stockByDesc,
   onUpdateCantRet,
   onLookupDni,
   onChangeEstado,
@@ -343,6 +394,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   key={row.id}
                   row={row}
                   isSaving={Boolean(savingRowIds[row.id])}
+                  masterStock={stockByDesc.get(normalizeMaterialText(row.descripcion))}
                   onUpdateCantRet={onUpdateCantRet}
                   onLookupDni={onLookupDni}
                   onChangeEstado={onChangeEstado}
