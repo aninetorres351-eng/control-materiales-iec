@@ -108,12 +108,35 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [flashState, setFlashState] = useState<'idle' | 'success' | 'error'>('idle');
+  const flashTimerRef = useRef<number | null>(null);
+  const autoScanTimerRef = useRef<number | null>(null);
+  const latestAutoScanHandlerRef = useRef<(raw: string) => void>(() => {});
+
+  const triggerFlash = (kind: 'success' | 'error', durationMs: number) => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    setFlashState(kind);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashState('idle');
+      flashTimerRef.current = null;
+    }, durationMs);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       codeInputRef.current?.focus();
     }, 60);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+      if (autoScanTimerRef.current !== null) {
+        window.clearTimeout(autoScanTimerRef.current);
+      }
+    };
   }, []);
 
   // Cerrar dropdown al hacer clic fuera
@@ -212,11 +235,34 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   };
 
   const addMasterItemToCart = (matched: MasterStockItem) => {
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+
     if (!isConfigured) {
       setFeedback({
         type: 'error',
         text: 'Configura Supabase antes de agregar materiales.',
       });
+      triggerFlash('error', 1500);
+      refocusBarcodeInput();
+      return;
+    }
+
+    const displayCode = matched.codigo?.trim() || 'S/C';
+    const displayUnd = matched.und || 'UND';
+
+    if (matched.stockActual <= 0) {
+      setFeedback({
+        type: 'error',
+        text: `Sin stock disponible para ${displayCode} — ${matched.descripcion} (Stock: ${formatQuantity(
+          matched.stockActual
+        )} ${displayUnd}).`,
+      });
+      triggerFlash('error', 1500);
+      setCodeDraft('');
+      setDropdownOpen(false);
       refocusBarcodeInput();
       return;
     }
@@ -231,6 +277,21 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     if (existingIndex >= 0) {
       const targetItem = cartItems[existingIndex];
       const nextQty = roundQty(targetItem.cantidad + 1);
+
+      if (nextQty > matched.stockActual) {
+        setFeedback({
+          type: 'error',
+          text: `Stock insuficiente para ${displayCode}: disponible ${formatQuantity(
+            matched.stockActual
+          )} ${displayUnd} (ya tienes ${formatQuantity(targetItem.cantidad)} en carrito).`,
+        });
+        triggerFlash('error', 1500);
+        setCodeDraft('');
+        setDropdownOpen(false);
+        refocusBarcodeInput();
+        return;
+      }
+
       setCartItems(
         cartItems.map((it, idx) =>
           idx === existingIndex
@@ -244,30 +305,31 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       }));
       setFeedback({
         type: 'success',
-        text: `+1 agregado a ${matched.codigo || matched.descripcion} (Total en carrito: ${formatQuantity(
-          nextQty
-        )} ${matched.und || 'UND'})`,
+        text: `Agregado: ${displayCode} (x${formatQuantity(nextQty)}) · ${matched.descripcion}`,
       });
+      triggerFlash('success', 1200);
     } else {
+      const initialQty = matched.stockActual >= 1 ? 1 : roundQty(matched.stockActual);
       const newItem: QuickCartItem = {
         key: itemKey,
-        codigo: matched.codigo || 'S/C',
+        codigo: displayCode,
         normalizedDesc: matched.normalizedDesc,
         descripcion: matched.descripcion,
         categoria: categoriaByDesc.get(matched.normalizedDesc) || 'DESPACHO RAPIDO',
-        unidad: matched.und || 'UND',
-        cantidad: 1,
+        unidad: displayUnd,
+        cantidad: initialQty,
         stockDisponible: matched.stockActual,
       };
       setCartItems((prev) => [...prev, newItem]);
       setQtyInputs((qPrev) => ({
         ...qPrev,
-        [itemKey]: '1',
+        [itemKey]: formatQuantity(initialQty),
       }));
       setFeedback({
         type: 'success',
-        text: `Agregado al carrito: ${newItem.codigo} — ${newItem.descripcion}`,
+        text: `Agregado: ${newItem.codigo} (x${formatQuantity(initialQty)}) · ${newItem.descripcion}`,
       });
+      triggerFlash('success', 1200);
     }
 
     setCodeDraft('');
@@ -276,6 +338,11 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   };
 
   const handleScanOrEnter = (rawInput: string) => {
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+
     const cleaned = normalizeScannerSearch(rawInput).trim();
     if (!cleaned) {
       refocusBarcodeInput();
@@ -302,11 +369,48 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
 
     setFeedback({
       type: 'error',
-      text: `No se encontró "${cleaned}" en el MASTER GENERAL (Stock). Verifica el código o selecciona un producto de la lista.`,
+      text: `Código no encontrado: "${cleaned}" no existe en MASTER GENERAL (Stock).`,
     });
+    triggerFlash('error', 1500);
     setCodeDraft('');
+    setDropdownOpen(false);
     refocusBarcodeInput();
   };
+
+  latestAutoScanHandlerRef.current = (raw: string) => {
+    const cleaned = normalizeScannerSearch(raw).trim();
+    if (!cleaned || !isConfigured || pendingConfirm) return;
+    const exactByCode = findMasterItemByCode(masterItems, cleaned);
+    if (exactByCode && exactByCode.codigo.trim() !== '') {
+      addMasterItemToCart(exactByCode);
+    }
+  };
+
+  // Agregado automático tras 250 ms sin nuevas teclas cuando coincide exactamente con un código del Master General
+  useEffect(() => {
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+
+    const cleaned = normalizeScannerSearch(codeDraft).trim();
+    if (!cleaned || !isConfigured || pendingConfirm) return;
+
+    const exactMatch = findMasterItemByCode(masterItems, cleaned);
+    if (!exactMatch || !exactMatch.codigo.trim()) return;
+
+    autoScanTimerRef.current = window.setTimeout(() => {
+      autoScanTimerRef.current = null;
+      latestAutoScanHandlerRef.current(cleaned);
+    }, 250);
+
+    return () => {
+      if (autoScanTimerRef.current !== null) {
+        window.clearTimeout(autoScanTimerRef.current);
+        autoScanTimerRef.current = null;
+      }
+    };
+  }, [codeDraft, isConfigured, masterItems, pendingConfirm]);
 
   const handleChangeItemQty = (itemKey: string, rawValue: string) => {
     setQtyInputs((prev) => ({ ...prev, [itemKey]: rawValue }));
@@ -340,6 +444,11 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   };
 
   const handleResetAll = () => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    setFlashState('idle');
     setDniDraft('');
     setResolvedWorker(null);
     setDniNotFound(null);
@@ -479,11 +588,27 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     [cartItems]
   );
 
+  const sectionVisualClass =
+    flashState === 'success'
+      ? 'bg-[#d1fae5] border-2 border-[#10b981] ring-2 ring-[#10b981]/30'
+      : flashState === 'error'
+        ? 'bg-[#fee2e2] border-2 border-[#ef4444] ring-2 ring-[#ef4444]/30'
+        : cartItems.length > 0
+          ? 'bg-emerald-50/75 border border-emerald-400/70'
+          : 'bg-white/95 border border-cyan-700/30';
+
+  const scannerInputVisualClass =
+    flashState === 'success'
+      ? 'border-2 border-[#10b981] bg-[#d1fae5]/80 focus:border-[#10b981] focus:ring-2 focus:ring-[#10b981]/35'
+      : flashState === 'error'
+        ? 'border-2 border-[#ef4444] bg-[#fee2e2]/80 focus:border-[#ef4444] focus:ring-2 focus:ring-[#ef4444]/35'
+        : 'border-2 border-cyan-700/50 bg-cyan-50/35 focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/25';
+
   return (
     <>
       <section
         aria-label="Despacho Rápido por Código / Pistola"
-        className="bg-white/95 backdrop-blur-[1px] border border-cyan-700/30 rounded-lg overflow-visible shadow-md"
+        className={`${sectionVisualClass} backdrop-blur-[1px] rounded-lg overflow-visible shadow-md transition-colors duration-200`}
       >
         {/* Top Industrial Banner */}
         <div className="bg-gradient-to-r from-[#0f2942] via-[#15395b] to-[#0f3454] text-white px-4 py-2.5 rounded-t-lg flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/40">
@@ -711,10 +836,13 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                       } else if (e.key === 'Enter') {
                         e.preventDefault();
                         handleScanOrEnter(codeDraft);
+                      } else if (e.key === 'Tab' && codeDraft.trim()) {
+                        e.preventDefault();
+                        handleScanOrEnter(codeDraft);
                       }
                     }}
                     placeholder="Pistolear código (MAT00001) o escribir nombre para hacer clic..."
-                    className="w-full h-10 pl-9 pr-9 text-xs sm:text-sm font-mono-tabular font-bold border-2 border-cyan-700/50 rounded-md focus:outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/25 bg-cyan-50/35 text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500"
+                    className={`w-full h-10 pl-9 pr-9 text-xs sm:text-sm font-mono-tabular font-bold rounded-md focus:outline-none text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500 transition-colors duration-200 ${scannerInputVisualClass}`}
                   />
                   <button
                     type="button"
