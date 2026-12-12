@@ -1189,7 +1189,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100/80 text-slate-900 flex flex-col relative">
+    <div className="min-h-screen bg-slate-100/80 text-slate-900 flex flex-col relative print-root-shell">
       {/* Subtle Centered Logo Watermark */}
       <div
         aria-hidden="true"
@@ -2008,7 +2008,7 @@ export function App() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  Imprimir Etiquetas A4 ({selectedMasterItems.length} seleccionadas)
+                  Imprimir Etiquetas 75×43 ({selectedMasterItems.length} seleccionadas)
                 </button>
               </div>
             </div>
