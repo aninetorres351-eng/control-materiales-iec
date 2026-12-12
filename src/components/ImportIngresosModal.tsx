@@ -1,7 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
-import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
+import type {
+  AuthSessionProfile,
+  IngresoAlmacen,
+  NewIngresoInput,
+} from '../types/database';
+import {
+  isSchemaMissingError,
+  recordAuditEvents,
+  resolveUserDisplayName,
+} from '../utils/auditLogger';
 import {
   buildIngresoCodeContext,
   fetchDatabaseCodeContext,
@@ -12,12 +21,14 @@ import { parseExcelTsv } from '../utils/excelParser';
 import {
   formatFechaCorta,
   formatQuantity,
+  getPeruCurrentHms,
   parseNumericInput,
 } from '../utils/formatters';
 
 interface ImportIngresosModalProps {
   isOpen: boolean;
   existingIngresos: IngresoAlmacen[];
+  currentUser: AuthSessionProfile | null;
   onClose: () => void;
   onImported: () => Promise<void>;
 }
@@ -30,6 +41,7 @@ interface PreviewIngresoItem {
 export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   isOpen,
   existingIngresos,
+  currentUser,
   onClose,
   onImported,
 }) => {
@@ -49,8 +61,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
+    const now = new Date();
     setRawText('');
-    setDefaultFecha(formatFechaCorta(new Date()));
+    setDefaultFecha(`${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`);
     setDefaultDocumento('');
     setSkipFirstRow(false);
     setProgressText(null);
@@ -119,10 +132,12 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
         cant: parseNumericInput(cantRaw),
         fecha_ingreso: fechaCol.trim() || defaultFecha.trim(),
         documento_guia: docCol.trim() || defaultDocumento.trim(),
+        usuario_registro: resolveUserDisplayName(currentUser),
+        tipo_movimiento: 'CARGA MASIVA',
       });
     }
     return items;
-  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento]);
+  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento, currentUser]);
 
   const activeCodeContext = useMemo(
     () => dbCodeContext ?? buildIngresoCodeContext(existingIngresos),
@@ -170,20 +185,39 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       return;
     }
 
+    const userDisplay = resolveUserDisplayName(currentUser);
     const resolvedBatch = resolveSequentialCodesForBatch(
       rawParsedIngresos,
       latestContext
-    );
+    ).map((row) => ({
+      ...row,
+      usuario_registro: userDisplay,
+      tipo_movimiento: 'CARGA MASIVA',
+    }));
 
     const batchSize = 250;
     const totalBatches = Math.ceil(resolvedBatch.length / batchSize);
+    let stripTraceCols = false;
 
     for (let i = 0; i < resolvedBatch.length; i += batchSize) {
       const batchIndex = Math.floor(i / batchSize) + 1;
       setProgressText(`Guardando lote ${batchIndex} de ${totalBatches}...`);
 
       const chunk = resolvedBatch.slice(i, i + batchSize);
-      const { error } = await supabase.from('ingresos_almacen').insert(chunk);
+      const payloadChunk = stripTraceCols
+        ? chunk.map(({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest)
+        : chunk;
+
+      let { error } = await supabase.from('ingresos_almacen').insert(payloadChunk);
+      if (error && !stripTraceCols && isSchemaMissingError(error)) {
+        stripTraceCols = true;
+        const fallbackChunk = chunk.map(
+          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+        );
+        const retry = await supabase.from('ingresos_almacen').insert(fallbackChunk);
+        error = retry.error;
+      }
+
       if (error) {
         setImporting(false);
         setProgressText(null);
@@ -193,6 +227,16 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
 
       // Yield briefly to keep UI responsive during very large pastes
       await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    if (currentUser) {
+      const auditEntries = resolvedBatch.map((row) => ({
+        tipo_movimiento: 'CARGA MASIVA',
+        detalle: `Ingreso masivo: [${row.codigo || 'S/C'}] ${row.descripcion} · Cant: ${formatQuantity(
+          row.cant
+        )} ${row.und}${row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''}`,
+      }));
+      await recordAuditEvents(supabase, currentUser, auditEntries);
     }
 
     setProgressText(null);

@@ -1,18 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
-import type { NewMaterialInput } from '../types/database';
+import type { AuthSessionProfile, NewMaterialInput } from '../types/database';
+import {
+  isSchemaMissingError,
+  recordAuditEvents,
+  resolveUserDisplayName,
+} from '../utils/auditLogger';
 import { parseExcelTsv } from '../utils/excelParser';
 import { formatQuantity, parseNumericInput } from '../utils/formatters';
 
 interface ImportMaterialsModalProps {
   isOpen: boolean;
+  currentUser: AuthSessionProfile | null;
   onClose: () => void;
   onImported: () => Promise<void>;
 }
 
 export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
   isOpen,
+  currentUser,
   onClose,
   onImported,
 }) => {
@@ -78,10 +85,12 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
         cargo: '',
         fecha_retiro: '',
         estado: 'POR RETIRAR',
+        usuario_registro: resolveUserDisplayName(currentUser),
+        tipo_movimiento: 'CARGA MASIVA',
       });
     }
     return items;
-  }, [rawText, skipFirstRow]);
+  }, [rawText, skipFirstRow, currentUser]);
 
   if (!isOpen) return null;
 
@@ -103,13 +112,32 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
 
     const batchSize = 250;
     const totalBatches = Math.ceil(parsedMaterials.length / batchSize);
+    let stripTraceCols = false;
 
     for (let i = 0; i < parsedMaterials.length; i += batchSize) {
       const batchIndex = Math.floor(i / batchSize) + 1;
       setProgressText(`Importando lote ${batchIndex} de ${totalBatches}...`);
 
       const chunk = parsedMaterials.slice(i, i + batchSize);
-      const { error } = await supabase.from('materiales_isometrico').insert(chunk);
+      const payloadChunk = stripTraceCols
+        ? chunk.map(({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest)
+        : chunk;
+
+      let { error } = await supabase
+        .from('materiales_isometrico')
+        .insert(payloadChunk);
+
+      if (error && !stripTraceCols && isSchemaMissingError(error)) {
+        stripTraceCols = true;
+        const fallbackChunk = chunk.map(
+          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+        );
+        const retry = await supabase
+          .from('materiales_isometrico')
+          .insert(fallbackChunk);
+        error = retry.error;
+      }
+
       if (error) {
         setImporting(false);
         setProgressText(null);
@@ -118,6 +146,16 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
       }
 
       await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    if (currentUser) {
+      const auditEntries = parsedMaterials.map((row) => ({
+        tipo_movimiento: 'CARGA MASIVA',
+        detalle: `Carga masiva salida: ${row.descripcion} · Cant. Soli: ${formatQuantity(
+          row.cantidad_soli
+        )} ${row.unidad} · Línea: ${row.linea_n || '—'} · Hoja: ${row.hoja || '—'}`,
+      }));
+      await recordAuditEvents(supabase, currentUser, auditEntries);
     }
 
     setProgressText(null);

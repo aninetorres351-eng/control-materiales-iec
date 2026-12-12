@@ -10,7 +10,9 @@ import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
 import {
   formatFechaCorta,
   formatQuantity,
+  getPeruCurrentHms,
   normalizeScannerSearch,
+  parseDispatchDateTime,
   parseNumericInput,
 } from '../utils/formatters';
 import { ClearMenuButton } from './ClearMenuButton';
@@ -57,7 +59,10 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   const [descripcion, setDescripcion] = useState('');
   const [und, setUnd] = useState('');
   const [cantRaw, setCantRaw] = useState('');
-  const [fechaIngreso, setFechaIngreso] = useState(() => formatFechaCorta(new Date()));
+  const [fechaIngreso, setFechaIngreso] = useState(() => {
+    const now = new Date();
+    return `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`;
+  });
   const [documentoGuia, setDocumentoGuia] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -67,13 +72,17 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
     if (!descripcion.trim()) return;
 
     setSavingSingle(true);
+    const now = new Date();
     const ok = await onAddSingle({
       codigo: codigo.trim(),
       descripcion: descripcion.trim(),
       und: und.trim(),
       cant: parseNumericInput(cantRaw),
-      fecha_ingreso: fechaIngreso.trim(),
+      fecha_ingreso:
+        fechaIngreso.trim() || `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`,
       documento_guia: documentoGuia.trim(),
+      usuario_registro: '',
+      tipo_movimiento: 'INGRESO DE MATERIAL',
     });
     setSavingSingle(false);
 
@@ -83,6 +92,10 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
       setUnd('');
       setCantRaw('');
       setDocumentoGuia('');
+      const refreshedNow = new Date();
+      setFechaIngreso(
+        `${formatFechaCorta(refreshedNow)} ${getPeruCurrentHms(refreshedNow)}`
+      );
       setShowAddForm(false);
     }
   };
@@ -240,7 +253,11 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
           {!showAddForm && (
             <button
               type="button"
-              onClick={() => setShowAddForm(true)}
+              onClick={() => {
+                const now = new Date();
+                setFechaIngreso(`${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`);
+                setShowAddForm(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -289,11 +306,17 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-28">
                   Cant.
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
-                  Fecha de Ingreso
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                  Fecha y Hora Ingreso
+                </th>
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                  Documento / Guía
+                </th>
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
+                  Tipo de Movimiento
                 </th>
                 <th className="border-r border-[#1e4368] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
-                  Documento / Guía
+                  Realizado por
                 </th>
                 {isAdmin && (
                   <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
@@ -307,7 +330,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 Array.from({ length: 7 }).map((_, idx) => (
                   <tr key={idx} className="border-b border-slate-200 bg-white">
                     {Array.from({
-                      length: isAdmin ? (selectionMode ? 8 : 7) : 6,
+                      length: isAdmin ? (selectionMode ? 10 : 9) : 8,
                     }).map((__, cIdx) => (
                       <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                         <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
@@ -318,7 +341,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               ) : rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isAdmin ? (selectionMode ? 8 : 7) : 6}
+                    colSpan={isAdmin ? (selectionMode ? 10 : 9) : 8}
                     className="px-6 py-14 text-center bg-white"
                   >
                     {totalCount === 0 ? (
@@ -359,6 +382,10 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               ) : (
                 rows.map((row) => {
                   const isChecked = selectedIds.includes(row.id);
+                  const parsedFecha = parseDispatchDateTime(row.fecha_ingreso);
+                  const formattedFecha = parsedFecha.ddmmyyyy
+                    ? `${parsedFecha.ddmmyyyy}${parsedFecha.hms ? ` ${parsedFecha.hms}` : ''}`
+                    : row.fecha_ingreso;
                   return (
                     <tr
                       key={row.id}
@@ -382,7 +409,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                       <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular font-semibold text-[#1e3a5f] whitespace-nowrap">
                         {row.codigo || <span className="text-slate-400 font-normal">—</span>}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 min-w-[260px]">
+                      <td className="border-r border-slate-300 px-2.5 py-2 min-w-[240px]">
                         {row.descripcion}
                       </td>
                       <td className="border-r border-slate-300 px-2.5 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
@@ -392,10 +419,20 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                         {formatQuantity(row.cant)}
                       </td>
                       <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
-                        {row.fecha_ingreso || <span className="text-slate-400">—</span>}
+                        {formattedFecha || <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="border-r border-slate-300 last:border-r-0 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
                         {row.documento_guia || <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="border-r border-slate-300 px-2.5 py-2 text-[11px] font-semibold text-emerald-900 whitespace-nowrap">
+                        {row.tipo_movimiento || (
+                          <span className="text-slate-400 font-normal">—</span>
+                        )}
+                      </td>
+                      <td className="border-r border-slate-300 last:border-r-0 px-2.5 py-2 text-[11px] font-medium text-slate-800 whitespace-nowrap">
+                        {row.usuario_registro || (
+                          <span className="text-slate-400 font-normal">—</span>
+                        )}
                       </td>
                       {isAdmin && (
                         <td className="px-2 py-1.5 text-center">

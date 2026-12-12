@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import {
   AlertTriangle,
   CheckSquare,
+  ClipboardList,
   Database,
   Download,
   FileSpreadsheet,
@@ -20,6 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AuditHistoryPanel } from './components/AuditHistoryPanel';
 import { BarcodeA4PrintModal } from './components/BarcodeA4PrintModal';
 import { BarcodeLabelModal } from './components/BarcodeLabelModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
@@ -49,6 +51,7 @@ import type {
   AuthSessionProfile,
   EstadoMaterial,
   EstadoStock,
+  HistorialAuditoria,
   IngresoAlmacen,
   MainWorkspaceTab,
   MasterStockItem,
@@ -56,6 +59,12 @@ import type {
   NewIngresoInput,
   Trabajador,
 } from './types/database';
+import {
+  isSchemaMissingError,
+  recordAuditEvents,
+  resolveUserDisplayName,
+  type AuditEntryDraft,
+} from './utils/auditLogger';
 import {
   fetchDatabaseCodeContext,
   resolveSequentialCodesForBatch,
@@ -95,9 +104,11 @@ export function App() {
   const [currentUser, setCurrentUser] = useState<AuthSessionProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Materials (Salidas) & Ingresos State
+  // Materials (Salidas), Ingresos & Audit State
   const [materials, setMaterials] = useState<MaterialIsometrico[]>([]);
   const [ingresos, setIngresos] = useState<IngresoAlmacen[]>([]);
+  const [auditLogs, setAuditLogs] = useState<HistorialAuditoria[]>([]);
+  const [missingAuditSchema, setMissingAuditSchema] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [savingRowIds, setSavingRowIds] = useState<Record<number, boolean>>({});
@@ -155,7 +166,7 @@ export function App() {
   const isAdmin = currentUser?.rol === 'admin';
 
   useEffect(() => {
-    if (!isAdmin && activeTab === 'usuarios') {
+    if (!isAdmin && (activeTab === 'usuarios' || activeTab === 'auditoria')) {
       setActiveTab('salidas');
     }
   }, [isAdmin, activeTab]);
@@ -323,28 +334,60 @@ export function App() {
     if (!supabase || !currentUser) {
       setMaterials([]);
       setIngresos([]);
+      setAuditLogs([]);
       setFetchError(null);
       return;
     }
 
     setLoading(true);
     setFetchError(null);
+    let schemaMissingDetected = false;
 
-    const [matRes, ingRes] = await Promise.all([
+    const [matInitial, ingInitial, auditInitial] = await Promise.all([
       supabase
         .from('materiales_isometrico')
         .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
         )
         .order('created_at', { ascending: false })
         .order('id', { ascending: false }),
       supabase
         .from('ingresos_almacen')
         .select(
-          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
         )
         .order('id', { ascending: false }),
+      supabase
+        .from('historial_auditoria')
+        .select(
+          'id, fecha_hora, usuario_nombre, usuario_correo, tipo_movimiento, detalle, created_at'
+        )
+        .order('id', { ascending: false })
+        .limit(1000),
     ]);
+
+    let matRes = matInitial;
+    if (matInitial.error && isSchemaMissingError(matInitial.error)) {
+      schemaMissingDetected = true;
+      matRes = (await supabase
+        .from('materiales_isometrico')
+        .select(
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })) as typeof matInitial;
+    }
+
+    let ingRes = ingInitial;
+    if (ingInitial.error && isSchemaMissingError(ingInitial.error)) {
+      schemaMissingDetected = true;
+      ingRes = (await supabase
+        .from('ingresos_almacen')
+        .select(
+          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+        )
+        .order('id', { ascending: false })) as typeof ingInitial;
+    }
 
     const errors: string[] = [];
 
@@ -370,6 +413,8 @@ export function App() {
         cargo: item.cargo ?? '',
         fecha_retiro: item.fecha_retiro ?? '',
         estado: item.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
+        usuario_registro: item.usuario_registro ?? '',
+        tipo_movimiento: item.tipo_movimiento ?? '',
       }));
       setMaterials(normalizedMat);
     }
@@ -388,9 +433,22 @@ export function App() {
         cant: Number(item.cant) || 0,
         fecha_ingreso: item.fecha_ingreso ?? '',
         documento_guia: item.documento_guia ?? '',
+        usuario_registro: item.usuario_registro ?? '',
+        tipo_movimiento: item.tipo_movimiento ?? '',
       }));
       setIngresos(normalizedIng);
     }
+
+    if (auditInitial.error) {
+      if (isSchemaMissingError(auditInitial.error)) {
+        schemaMissingDetected = true;
+      }
+      setAuditLogs([]);
+    } else {
+      setAuditLogs((auditInitial.data ?? []) as HistorialAuditoria[]);
+    }
+
+    setMissingAuditSchema(schemaMissingDetected);
 
     if (errors.length > 0) {
       setFetchError(
@@ -407,6 +465,7 @@ export function App() {
     } else {
       setMaterials([]);
       setIngresos([]);
+      setAuditLogs([]);
     }
   }, [currentUser, loadAllData, configVersion]);
 
@@ -434,6 +493,23 @@ export function App() {
     }
     setCurrentUser(null);
   };
+
+  const logAudit = useCallback(
+    async (entries: AuditEntryDraft[]) => {
+      const supabase = getSupabaseClient();
+      if (!supabase || !currentUser || entries.length === 0) return;
+
+      const res = await recordAuditEvents(supabase, currentUser, entries);
+      if (res.missingTable) {
+        setMissingAuditSchema(true);
+      }
+      if (res.inserted.length > 0) {
+        setMissingAuditSchema(false);
+        setAuditLogs((prev) => [...res.inserted.slice().reverse(), ...prev]);
+      }
+    },
+    [currentUser]
+  );
 
   // Real-time Master Stock Calculation
   const { items: masterItems, stockByDesc } = useMemo(
@@ -603,6 +679,36 @@ export function App() {
     }
   };
 
+  const updateMaterialRowWithTrace = async (
+    rowId: number,
+    baseUpdates: Record<string, unknown>,
+    usuarioRegistro: string,
+    tipoMovimiento: string
+  ) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return { error: new Error('Sin conexión a Supabase') };
+
+    const fullUpdates = {
+      ...baseUpdates,
+      usuario_registro: usuarioRegistro,
+      tipo_movimiento: tipoMovimiento,
+    };
+
+    const res = await supabase
+      .from('materiales_isometrico')
+      .update(fullUpdates)
+      .eq('id', rowId);
+
+    if (res.error && isSchemaMissingError(res.error)) {
+      setMissingAuditSchema(true);
+      return supabase
+        .from('materiales_isometrico')
+        .update(baseUpdates)
+        .eq('id', rowId);
+    }
+    return res;
+  };
+
   const handleUpdateCantRet = async (
     row: MaterialIsometrico,
     nextCantRet: number
@@ -612,27 +718,64 @@ export function App() {
 
     setActionError(null);
     const previousCantRet = row.cant_ret;
+    const previousUsuario = row.usuario_registro;
+    const previousTipo = row.tipo_movimiento;
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = 'EDICIÓN DE SALIDA';
 
     checkStockOnWithdrawal(row, nextCantRet, row.estado);
 
     setMaterials((prev) =>
-      prev.map((m) => (m.id === row.id ? { ...m, cant_ret: nextCantRet } : m))
+      prev.map((m) =>
+        m.id === row.id
+          ? {
+              ...m,
+              cant_ret: nextCantRet,
+              usuario_registro: userDisplay,
+              tipo_movimiento: tipoMov,
+            }
+          : m
+      )
     );
     setRowSaving(row.id, true);
 
-    const { error } = await supabase
-      .from('materiales_isometrico')
-      .update({ cant_ret: nextCantRet })
-      .eq('id', row.id);
+    const { error } = await updateMaterialRowWithTrace(
+      row.id,
+      { cant_ret: nextCantRet },
+      userDisplay,
+      tipoMov
+    );
 
     setRowSaving(row.id, false);
 
     if (error) {
       setMaterials((prev) =>
-        prev.map((m) => (m.id === row.id ? { ...m, cant_ret: previousCantRet } : m))
+        prev.map((m) =>
+          m.id === row.id
+            ? {
+                ...m,
+                cant_ret: previousCantRet,
+                usuario_registro: previousUsuario,
+                tipo_movimiento: previousTipo,
+              }
+            : m
+        )
       );
       setActionError(`Error al guardar CANT.RET. en fila ${row.id}: ${error.message}`);
+      return;
     }
+
+    const code = stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo || '';
+    await logAudit([
+      {
+        tipo_movimiento: tipoMov,
+        detalle: `Edición cantidad retirada: ${code ? `[${code}] ` : ''}${row.descripcion} · Cant: ${formatQuantity(
+          previousCantRet
+        )} -> ${formatQuantity(nextCantRet)} ${row.unidad}${
+          row.linea_n ? ` · Línea: ${row.linea_n}` : ''
+        }`,
+      },
+    ]);
   };
 
   const applyWorkerToRow = async (
@@ -643,6 +786,9 @@ export function App() {
     if (!supabase || !currentUser) return;
 
     const fechaActual = formatFechaRetiro(new Date());
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = 'SALIDA / DESPACHO';
+    const targetRow = materials.find((m) => m.id === rowId);
 
     setRowSaving(rowId, true);
     setActionError(null);
@@ -654,10 +800,12 @@ export function App() {
       fecha_retiro: fechaActual,
     };
 
-    const { error } = await supabase
-      .from('materiales_isometrico')
-      .update(updates)
-      .eq('id', rowId);
+    const { error } = await updateMaterialRowWithTrace(
+      rowId,
+      updates,
+      userDisplay,
+      tipoMov
+    );
 
     setRowSaving(rowId, false);
 
@@ -667,8 +815,30 @@ export function App() {
     }
 
     setMaterials((prev) =>
-      prev.map((m) => (m.id === rowId ? { ...m, ...updates } : m))
+      prev.map((m) =>
+        m.id === rowId
+          ? {
+              ...m,
+              ...updates,
+              usuario_registro: userDisplay,
+              tipo_movimiento: tipoMov,
+            }
+          : m
+      )
     );
+
+    if (targetRow) {
+      const code =
+        stockByDesc.get(normalizeMaterialText(targetRow.descripcion))?.codigo || '';
+      await logAudit([
+        {
+          tipo_movimiento: tipoMov,
+          detalle: `Asignación de retiro: ${code ? `[${code}] ` : ''}${targetRow.descripcion} · Cant: ${formatQuantity(
+            targetRow.cant_ret
+          )} ${targetRow.unidad} · Trabajador: ${worker.nombre} (DNI ${worker.dni})`,
+        },
+      ]);
+    }
   };
 
   const handleLookupDni = async (row: MaterialIsometrico, dniValue: string) => {
@@ -681,23 +851,42 @@ export function App() {
     if (!cleanDni) {
       setUnregisteredAlert((prev) => (prev?.rowId === row.id ? null : prev));
       setRowSaving(row.id, true);
+      const userDisplay = resolveUserDisplayName(currentUser);
+      const tipoMov = 'EDICIÓN DE SALIDA';
       const cleared = {
         dni: '',
         nombre: '',
         cargo: '',
         fecha_retiro: '',
       };
-      const { error } = await supabase
-        .from('materiales_isometrico')
-        .update(cleared)
-        .eq('id', row.id);
+      const { error } = await updateMaterialRowWithTrace(
+        row.id,
+        cleared,
+        userDisplay,
+        tipoMov
+      );
       setRowSaving(row.id, false);
       if (error) {
         setActionError(`Error al limpiar DNI en fila ${row.id}: ${error.message}`);
       } else {
         setMaterials((prev) =>
-          prev.map((m) => (m.id === row.id ? { ...m, ...cleared } : m))
+          prev.map((m) =>
+            m.id === row.id
+              ? {
+                  ...m,
+                  ...cleared,
+                  usuario_registro: userDisplay,
+                  tipo_movimiento: tipoMov,
+                }
+              : m
+          )
         );
+        await logAudit([
+          {
+            tipo_movimiento: tipoMov,
+            detalle: `Limpieza de trabajador en salida: ${row.descripcion} · Línea: ${row.linea_n || '—'}`,
+          },
+        ]);
       }
       return;
     }
@@ -740,6 +929,11 @@ export function App() {
     setActionError(null);
     const previousEstado = row.estado;
     const previousFecha = row.fecha_retiro;
+    const previousUsuario = row.usuario_registro;
+    const previousTipo = row.tipo_movimiento;
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov =
+      nextEstado === 'RETIRADO' ? 'SALIDA / DESPACHO' : 'EDICIÓN DE SALIDA';
 
     checkStockOnWithdrawal(row, row.cant_ret, nextEstado);
 
@@ -754,7 +948,13 @@ export function App() {
     setMaterials((prev) =>
       prev.map((m) =>
         m.id === row.id
-          ? { ...m, estado: nextEstado, fecha_retiro: nextFecha }
+          ? {
+              ...m,
+              estado: nextEstado,
+              fecha_retiro: nextFecha,
+              usuario_registro: userDisplay,
+              tipo_movimiento: tipoMov,
+            }
           : m
       )
     );
@@ -767,10 +967,12 @@ export function App() {
       payload.fecha_retiro = nextFecha;
     }
 
-    const { error } = await supabase
-      .from('materiales_isometrico')
-      .update(payload)
-      .eq('id', row.id);
+    const { error } = await updateMaterialRowWithTrace(
+      row.id,
+      payload,
+      userDisplay,
+      tipoMov
+    );
 
     setRowSaving(row.id, false);
 
@@ -778,12 +980,31 @@ export function App() {
       setMaterials((prev) =>
         prev.map((m) =>
           m.id === row.id
-            ? { ...m, estado: previousEstado, fecha_retiro: previousFecha }
+            ? {
+                ...m,
+                estado: previousEstado,
+                fecha_retiro: previousFecha,
+                usuario_registro: previousUsuario,
+                tipo_movimiento: previousTipo,
+              }
             : m
         )
       );
       setActionError(`Error al cambiar estado en fila ${row.id}: ${error.message}`);
+      return;
     }
+
+    const code = stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo || '';
+    await logAudit([
+      {
+        tipo_movimiento: tipoMov,
+        detalle: `Cambio de estado (${previousEstado} -> ${nextEstado}): ${
+          code ? `[${code}] ` : ''
+        }${row.descripcion} · Cant: ${formatQuantity(row.cant_ret)} ${row.unidad}${
+          row.nombre ? ` · Trabajador: ${row.nombre}` : ''
+        }`,
+      },
+    ]);
   };
 
   const handleAssignCodigoToRow = async (
@@ -803,14 +1024,19 @@ export function App() {
     }
 
     const nextUnidad = matched.und || row.unidad;
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = 'EDICIÓN DE SALIDA';
+
     setRowSaving(row.id, true);
-    const { error } = await supabase
-      .from('materiales_isometrico')
-      .update({
+    const { error } = await updateMaterialRowWithTrace(
+      row.id,
+      {
         descripcion: matched.descripcion,
         unidad: nextUnidad,
-      })
-      .eq('id', row.id);
+      },
+      userDisplay,
+      tipoMov
+    );
     setRowSaving(row.id, false);
 
     if (error) {
@@ -823,10 +1049,26 @@ export function App() {
     setMaterials((prev) =>
       prev.map((m) =>
         m.id === row.id
-          ? { ...m, descripcion: matched.descripcion, unidad: nextUnidad }
+          ? {
+              ...m,
+              descripcion: matched.descripcion,
+              unidad: nextUnidad,
+              usuario_registro: userDisplay,
+              tipo_movimiento: tipoMov,
+            }
           : m
       )
     );
+
+    await logAudit([
+      {
+        tipo_movimiento: tipoMov,
+        detalle: `Vinculación de código [${matched.codigo}] ${matched.descripcion} · Cant: ${formatQuantity(
+          row.cant_ret
+        )} ${nextUnidad}`,
+      },
+    ]);
+
     return true;
   };
 
@@ -839,31 +1081,65 @@ export function App() {
 
     setActionError(null);
     const previousFecha = row.fecha_retiro;
+    const previousUsuario = row.usuario_registro;
+    const previousTipo = row.tipo_movimiento;
     const nextFecha = replaceDatePreservingTime(row.fecha_retiro, nextYmd);
     if (nextFecha === previousFecha) return;
 
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = 'REGULARIZACIÓN DE FECHA';
+
     setMaterials((prev) =>
-      prev.map((m) => (m.id === row.id ? { ...m, fecha_retiro: nextFecha } : m))
+      prev.map((m) =>
+        m.id === row.id
+          ? {
+              ...m,
+              fecha_retiro: nextFecha,
+              usuario_registro: userDisplay,
+              tipo_movimiento: tipoMov,
+            }
+          : m
+      )
     );
     setRowSaving(row.id, true);
 
-    const { error } = await supabase
-      .from('materiales_isometrico')
-      .update({ fecha_retiro: nextFecha })
-      .eq('id', row.id);
+    const { error } = await updateMaterialRowWithTrace(
+      row.id,
+      { fecha_retiro: nextFecha },
+      userDisplay,
+      tipoMov
+    );
 
     setRowSaving(row.id, false);
 
     if (error) {
       setMaterials((prev) =>
         prev.map((m) =>
-          m.id === row.id ? { ...m, fecha_retiro: previousFecha } : m
+          m.id === row.id
+            ? {
+                ...m,
+                fecha_retiro: previousFecha,
+                usuario_registro: previousUsuario,
+                tipo_movimiento: previousTipo,
+              }
+            : m
         )
       );
       setActionError(
         `Error al actualizar fecha de despacho en fila ${row.id}: ${error.message}`
       );
+      return;
     }
+
+    const code = stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo || '';
+    await logAudit([
+      {
+        tipo_movimiento: tipoMov,
+        detalle: `Regularización de fecha (${previousFecha || 'sin fecha'} -> ${nextFecha}): ${
+          code ? `[${code}] ` : ''
+        }${row.descripcion} · Cant: ${formatQuantity(row.cant_ret)} ${row.unidad}`,
+      },
+    ]);
   };
 
   const handleLookupWorkerByDni = async (
@@ -903,6 +1179,8 @@ export function App() {
     const fechaActual = combinePeruDateWithCurrentTime(selectedYmd);
     const cleanLinea = req.lineaN.trim();
     const cleanHoja = req.hoja.trim();
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = 'SALIDA / DESPACHO';
 
     // Verificar si algún ítem del lote supera su stock disponible
     const lowStockNames: string[] = [];
@@ -933,42 +1211,72 @@ export function App() {
       cargo: req.worker.cargo,
       fecha_retiro: fechaActual,
       estado: 'RETIRADO' as EstadoMaterial,
+      usuario_registro: userDisplay,
+      tipo_movimiento: tipoMov,
     }));
 
-    const { data, error } = await supabase
+    let insertRes = await supabase
       .from('materiales_isometrico')
       .insert(rowsToInsert)
       .select(
-        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
       );
 
-    if (error) {
+    if (insertRes.error && isSchemaMissingError(insertRes.error)) {
+      setMissingAuditSchema(true);
+      const fallbackRows = rowsToInsert.map(
+        ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+      );
+      insertRes = (await supabase
+        .from('materiales_isometrico')
+        .insert(fallbackRows)
+        .select(
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+        )) as typeof insertRes;
+    }
+
+    if (insertRes.error) {
       return {
         ok: false,
-        message: `Error al guardar salida múltiple en Supabase: ${error.message}`,
+        message: `Error al guardar salida múltiple en Supabase: ${insertRes.error.message}`,
       };
     }
 
-    const insertedRows = ((data as MaterialIsometrico[] | null) ?? []).map((inserted) => ({
-      ...inserted,
-      hoja: inserted.hoja ?? '',
-      linea_n: inserted.linea_n ?? '',
-      item_marl: inserted.item_marl ?? '',
-      diametro_size: inserted.diametro_size ?? '',
-      descripcion: inserted.descripcion ?? '',
-      categoria: inserted.categoria ?? '',
-      cantidad_soli: Number(inserted.cantidad_soli) || 0,
-      unidad: inserted.unidad ?? '',
-      cant_ret: Number(inserted.cant_ret) || 0,
-      dni: inserted.dni ?? '',
-      nombre: inserted.nombre ?? '',
-      cargo: inserted.cargo ?? '',
-      fecha_retiro: inserted.fecha_retiro ?? '',
-      estado: (inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR') as EstadoMaterial,
-    }));
+    const insertedRows = ((insertRes.data as MaterialIsometrico[] | null) ?? []).map(
+      (inserted) => ({
+        ...inserted,
+        hoja: inserted.hoja ?? '',
+        linea_n: inserted.linea_n ?? '',
+        item_marl: inserted.item_marl ?? '',
+        diametro_size: inserted.diametro_size ?? '',
+        descripcion: inserted.descripcion ?? '',
+        categoria: inserted.categoria ?? '',
+        cantidad_soli: Number(inserted.cantidad_soli) || 0,
+        unidad: inserted.unidad ?? '',
+        cant_ret: Number(inserted.cant_ret) || 0,
+        dni: inserted.dni ?? '',
+        nombre: inserted.nombre ?? '',
+        cargo: inserted.cargo ?? '',
+        fecha_retiro: inserted.fecha_retiro ?? '',
+        estado: (inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR') as EstadoMaterial,
+        usuario_registro: inserted.usuario_registro || userDisplay,
+        tipo_movimiento: inserted.tipo_movimiento || tipoMov,
+      })
+    );
 
     // Insertar los nuevos despachos inmediatamente al principio de la tabla (orden descendente)
     setMaterials((prev) => [...insertedRows.slice().reverse(), ...prev]);
+
+    await logAudit(
+      req.items.map((item) => ({
+        tipo_movimiento: tipoMov,
+        detalle: `[${item.codigo || 'S/C'}] ${item.descripcion} · Cant: ${formatQuantity(
+          item.cantidad
+        )} ${item.unidad} · Línea: ${cleanLinea} · Hoja: ${cleanHoja} · Trabajador: ${
+          req.worker.nombre
+        } (DNI ${req.worker.dni})`,
+      }))
+    );
 
     return {
       ok: true,
@@ -990,34 +1298,66 @@ export function App() {
       return false;
     }
 
-    const [resolvedInput] = resolveSequentialCodesForBatch([input], dbContext);
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const tipoMov = input.tipo_movimiento || 'INGRESO DE MATERIAL';
+    const [baseResolved] = resolveSequentialCodesForBatch([input], dbContext);
+    const resolvedWithTrace: NewIngresoInput = {
+      ...baseResolved,
+      usuario_registro: userDisplay,
+      tipo_movimiento: tipoMov,
+    };
 
-    const { data, error } = await supabase
+    let insertRes = await supabase
       .from('ingresos_almacen')
-      .insert(resolvedInput)
+      .insert(resolvedWithTrace)
       .select(
-        'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+        'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
       )
       .single();
 
-    if (error) {
-      setActionError(`Error al registrar ingreso: ${error.message}`);
+    if (insertRes.error && isSchemaMissingError(insertRes.error)) {
+      setMissingAuditSchema(true);
+      const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
+        resolvedWithTrace;
+      insertRes = (await supabase
+        .from('ingresos_almacen')
+        .insert(fallbackInput)
+        .select(
+          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+        )
+        .single()) as typeof insertRes;
+    }
+
+    if (insertRes.error) {
+      setActionError(`Error al registrar ingreso: ${insertRes.error.message}`);
       return false;
     }
 
-    const saved = data as IngresoAlmacen;
-    setIngresos((prev) => [
+    const saved = insertRes.data as IngresoAlmacen;
+    const normalizedSaved: IngresoAlmacen = {
+      ...saved,
+      codigo: saved.codigo ?? '',
+      descripcion: saved.descripcion ?? '',
+      und: saved.und ?? '',
+      cant: Number(saved.cant) || 0,
+      fecha_ingreso: saved.fecha_ingreso ?? '',
+      documento_guia: saved.documento_guia ?? '',
+      usuario_registro: saved.usuario_registro || userDisplay,
+      tipo_movimiento: saved.tipo_movimiento || tipoMov,
+    };
+    setIngresos((prev) => [normalizedSaved, ...prev]);
+
+    await logAudit([
       {
-        ...saved,
-        codigo: saved.codigo ?? '',
-        descripcion: saved.descripcion ?? '',
-        und: saved.und ?? '',
-        cant: Number(saved.cant) || 0,
-        fecha_ingreso: saved.fecha_ingreso ?? '',
-        documento_guia: saved.documento_guia ?? '',
+        tipo_movimiento: tipoMov,
+        detalle: `[${normalizedSaved.codigo || 'S/C'}] ${normalizedSaved.descripcion} · Cant: ${formatQuantity(
+          normalizedSaved.cant
+        )} ${normalizedSaved.und}${
+          normalizedSaved.documento_guia ? ` · Guía: ${normalizedSaved.documento_guia}` : ''
+        }`,
       },
-      ...prev,
     ]);
+
     return true;
   };
 
@@ -1025,6 +1365,7 @@ export function App() {
     const supabase = getSupabaseClient();
     if (!supabase || !currentUser || !isAdmin) return;
 
+    const target = ingresos.find((item) => item.id === id);
     setActionError(null);
     const { error } = await supabase.from('ingresos_almacen').delete().eq('id', id);
     if (error) {
@@ -1033,6 +1374,17 @@ export function App() {
     }
     setSelectedIngresoIds((prev) => prev.filter((itemId) => itemId !== id));
     setIngresos((prev) => prev.filter((item) => item.id !== id));
+
+    if (target) {
+      await logAudit([
+        {
+          tipo_movimiento: 'ELIMINACIÓN DE INGRESO',
+          detalle: `Ingreso eliminado: [${target.codigo || 'S/C'}] ${target.descripcion} · Cant: ${formatQuantity(
+            target.cant
+          )} ${target.und}`,
+        },
+      ]);
+    }
   };
 
   const handleToggleSelectIngreso = (id: number) => {
@@ -1060,6 +1412,7 @@ export function App() {
 
     setDeletingSelectedIngresos(true);
     setActionError(null);
+    const targetsMap = new Map(ingresos.map((item) => [item.id, item]));
     const deletedIds = new Set<number>();
 
     for (let i = 0; i < selectedIngresoIds.length; i += 200) {
@@ -1079,6 +1432,19 @@ export function App() {
     if (deletedIds.size > 0) {
       setIngresos((prev) => prev.filter((item) => !deletedIds.has(item.id)));
       setSelectedIngresoIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      const auditEntries: AuditEntryDraft[] = [];
+      for (const id of deletedIds) {
+        const target = targetsMap.get(id);
+        if (target) {
+          auditEntries.push({
+            tipo_movimiento: 'ELIMINACIÓN DE INGRESO',
+            detalle: `Ingreso eliminado: [${target.codigo || 'S/C'}] ${target.descripcion} · Cant: ${formatQuantity(
+              target.cant
+            )} ${target.und}`,
+          });
+        }
+      }
+      await logAudit(auditEntries);
     }
     setDeletingSelectedIngresos(false);
   };
@@ -1103,6 +1469,16 @@ export function App() {
     setUnregisteredAlert((prev) => (prev?.rowId === row.id ? null : prev));
     setSelectedSalidaIds((prev) => prev.filter((itemId) => itemId !== row.id));
     setMaterials((prev) => prev.filter((item) => item.id !== row.id));
+
+    const code = stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo || '';
+    await logAudit([
+      {
+        tipo_movimiento: 'ELIMINACIÓN DE SALIDA',
+        detalle: `Salida eliminada: ${code ? `[${code}] ` : ''}${row.descripcion} · Cant: ${formatQuantity(
+          row.cant_ret
+        )} ${row.unidad}${row.linea_n ? ` · Línea: ${row.linea_n}` : ''}`,
+      },
+    ]);
   };
 
   const handleToggleSelectSalida = (id: number) => {
@@ -1130,6 +1506,7 @@ export function App() {
 
     setDeletingSelectedSalidas(true);
     setActionError(null);
+    const targetsMap = new Map(materials.map((item) => [item.id, item]));
     const deletedIds = new Set<number>();
 
     for (let i = 0; i < selectedSalidaIds.length; i += 200) {
@@ -1149,6 +1526,21 @@ export function App() {
     if (deletedIds.size > 0) {
       setMaterials((prev) => prev.filter((item) => !deletedIds.has(item.id)));
       setSelectedSalidaIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      const auditEntries: AuditEntryDraft[] = [];
+      for (const id of deletedIds) {
+        const target = targetsMap.get(id);
+        if (target) {
+          const code =
+            stockByDesc.get(normalizeMaterialText(target.descripcion))?.codigo || '';
+          auditEntries.push({
+            tipo_movimiento: 'ELIMINACIÓN DE SALIDA',
+            detalle: `Salida eliminada: ${code ? `[${code}] ` : ''}${target.descripcion} · Cant: ${formatQuantity(
+              target.cant_ret
+            )} ${target.unidad}${target.linea_n ? ` · Línea: ${target.linea_n}` : ''}`,
+          });
+        }
+      }
+      await logAudit(auditEntries);
     }
     setDeletingSelectedSalidas(false);
   };
@@ -1161,6 +1553,7 @@ export function App() {
     setActionError(null);
 
     if (confirmAction === 'clear-salidas') {
+      const totalDeleted = materials.length;
       const { error } = await supabase
         .from('materiales_isometrico')
         .delete()
@@ -1179,10 +1572,17 @@ export function App() {
       setUnregisteredAlert(null);
       setStockAlertMessage(null);
       setConfirmAction(null);
+      await logAudit([
+        {
+          tipo_movimiento: 'ELIMINACIÓN MASIVA SALIDAS',
+          detalle: `Vaciado completo de tabla SALIDAS (Isométricos): ${totalDeleted} registro(s) eliminados`,
+        },
+      ]);
       return;
     }
 
     if (confirmAction === 'clear-ingresos') {
+      const totalDeleted = ingresos.length;
       const { error } = await supabase
         .from('ingresos_almacen')
         .delete()
@@ -1200,6 +1600,12 @@ export function App() {
       setSelectedIngresoIds([]);
       setStockAlertMessage(null);
       setConfirmAction(null);
+      await logAudit([
+        {
+          tipo_movimiento: 'ELIMINACIÓN MASIVA INGRESOS',
+          detalle: `Vaciado completo de tabla INGRESOS DE ALMACÉN: ${totalDeleted} registro(s) eliminados`,
+        },
+      ]);
     }
   };
 
@@ -1352,6 +1758,7 @@ export function App() {
                   masterItems,
                   ingresos,
                   salidas: materials,
+                  auditLogs,
                 })
               }
               disabled={
@@ -1466,6 +1873,24 @@ export function App() {
               ({masterItems.length})
             </span>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('auditoria')}
+              className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'auditoria'
+                  ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
+                  : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 text-cyan-700" />
+              Historial / Auditoría
+              <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
+                ({auditLogs.length})
+              </span>
+            </button>
+          )}
 
           {isAdmin && (
             <button
@@ -2150,7 +2575,18 @@ export function App() {
             />
           </>
         )}
-        {/* TAB 4: USUARIOS (Solo Administrador) */}
+        {/* TAB 4: HISTORIAL / AUDITORÍA (Solo Administrador) */}
+        {isAdmin && activeTab === 'auditoria' && (
+          <AuditHistoryPanel
+            logs={auditLogs}
+            loading={loading}
+            isConfigured={isConfigured}
+            missingAuditSchema={missingAuditSchema}
+            onRefresh={loadAllData}
+          />
+        )}
+
+        {/* TAB 5: USUARIOS (Solo Administrador) */}
         {isAdmin && activeTab === 'usuarios' && (
           <UsersPanel isAdmin={isAdmin} isConfigured={isConfigured} />
         )}
@@ -2182,6 +2618,7 @@ export function App() {
 
       <ImportMaterialsModal
         isOpen={isImportOpen}
+        currentUser={currentUser}
         onClose={() => setIsImportOpen(false)}
         onImported={loadAllData}
       />
@@ -2189,6 +2626,7 @@ export function App() {
       <ImportIngresosModal
         isOpen={isImportIngresosOpen}
         existingIngresos={ingresos}
+        currentUser={currentUser}
         onClose={() => setIsImportIngresosOpen(false)}
         onImported={loadAllData}
       />

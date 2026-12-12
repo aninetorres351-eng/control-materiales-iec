@@ -344,7 +344,7 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
       </td>
 
       {/* 13. Estado */}
-      <td className={`px-1.5 py-1 w-32 ${isAdmin ? 'border-r border-slate-200' : ''}`}>
+      <td className="border-r border-slate-200 px-1.5 py-1 w-32">
         <div className="flex items-center gap-1">
           <select
             aria-label={`Estado fila ${row.id}`}
@@ -361,6 +361,25 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
             <Loader2 className="w-3.5 h-3.5 text-cyan-700 animate-spin shrink-0" />
           )}
         </div>
+      </td>
+
+      {/* 14. Tipo de Movimiento */}
+      <td className="border-r border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-[#0f2942] whitespace-nowrap">
+        {row.tipo_movimiento || (
+          <span className="text-slate-400 font-normal">—</span>
+        )}
+      </td>
+
+      {/* 15. Realizado por */}
+      <td
+        className={`px-2 py-1.5 text-[11px] font-medium text-slate-800 whitespace-nowrap max-w-[170px] truncate ${
+          isAdmin ? 'border-r border-slate-200' : ''
+        }`}
+        title={row.usuario_registro || ''}
+      >
+        {row.usuario_registro || (
+          <span className="text-slate-400 font-normal">—</span>
+        )}
       </td>
 
       {isAdmin && (
@@ -425,6 +444,8 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'Cargo', align: 'text-left', width: 'min-w-[100px]' },
     { label: 'Fecha/Hora Despacho', align: 'text-left', width: 'min-w-[185px]' },
     { label: 'Estado', align: 'text-left', width: 'w-32' },
+    { label: 'Tipo de Movimiento', align: 'text-left', width: 'w-40' },
+    { label: 'Realizado por', align: 'text-left', width: 'min-w-[140px]' },
     ...(isAdmin ? [{ label: 'Acción', align: 'text-center', width: 'w-12' }] : []),
   ];
   const totalColSpan = columns.length + (isAdmin && selectionMode ? 1 : 0);

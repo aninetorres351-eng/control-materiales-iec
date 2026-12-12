@@ -2,7 +2,12 @@ export type EstadoMaterial = 'POR RETIRAR' | 'RETIRADO';
 
 export type UserRole = 'admin' | 'operador' | 'despachador';
 
-export type MainWorkspaceTab = 'salidas' | 'ingresos' | 'master' | 'usuarios';
+export type MainWorkspaceTab =
+  | 'salidas'
+  | 'ingresos'
+  | 'master'
+  | 'auditoria'
+  | 'usuarios';
 
 export type EstadoStock = 'CON STOCK' | 'STOCK BAJO' | 'SIN STOCK';
 
@@ -41,6 +46,8 @@ export interface MaterialIsometrico {
   cargo: string;
   fecha_retiro: string;
   estado: EstadoMaterial;
+  usuario_registro: string;
+  tipo_movimiento: string;
   created_at?: string;
 }
 
@@ -54,10 +61,24 @@ export interface IngresoAlmacen {
   cant: number;
   fecha_ingreso: string;
   documento_guia: string;
+  usuario_registro: string;
+  tipo_movimiento: string;
   created_at?: string;
 }
 
 export type NewIngresoInput = Omit<IngresoAlmacen, 'id' | 'created_at'>;
+
+export interface HistorialAuditoria {
+  id: number;
+  fecha_hora: string;
+  usuario_nombre: string;
+  usuario_correo: string;
+  tipo_movimiento: string;
+  detalle: string;
+  created_at?: string;
+}
+
+export type NewAuditoriaInput = Omit<HistorialAuditoria, 'id' | 'created_at'>;
 
 export interface MasterStockItem {
   key: string;

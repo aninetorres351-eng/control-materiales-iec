@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import type {
+  HistorialAuditoria,
   IngresoAlmacen,
   MasterStockItem,
   MaterialIsometrico,
@@ -234,9 +235,10 @@ export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
   ingresos: IngresoAlmacen[];
   salidas: MaterialIsometrico[];
+  auditLogs?: HistorialAuditoria[];
   filename?: string;
 }): void {
-  const { masterItems, ingresos, salidas, filename } = params;
+  const { masterItems, ingresos, salidas, auditLogs = [], filename } = params;
 
   const workbook = XLSX.utils.book_new();
 
@@ -281,27 +283,39 @@ export function exportWorkbookToXlsx(params: {
     'Und',
     'Cant.',
     'Fecha de Ingreso',
+    'Hora de Ingreso',
     'Documento / Guía',
+    'Tipo de Movimiento',
+    'Usuario Responsable',
   ];
   const ingresosData = [
     ingresosHeaders,
-    ...ingresos.map((row) => [
-      row.codigo,
-      row.descripcion,
-      row.und,
-      row.cant,
-      row.fecha_ingreso,
-      row.documento_guia,
-    ]),
+    ...ingresos.map((row) => {
+      const parsedIng = parseDispatchDateTime(row.fecha_ingreso);
+      return [
+        row.codigo,
+        row.descripcion,
+        row.und,
+        row.cant,
+        parsedIng.ddmmyyyy || row.fecha_ingreso,
+        parsedIng.hms,
+        row.documento_guia,
+        row.tipo_movimiento,
+        row.usuario_registro,
+      ];
+    }),
   ];
   const wsIngresos = XLSX.utils.aoa_to_sheet(ingresosData);
   wsIngresos['!cols'] = [
     { wch: 16 },
-    { wch: 52 },
+    { wch: 48 },
     { wch: 10 },
     { wch: 12 },
-    { wch: 18 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 22 },
     { wch: 24 },
+    { wch: 26 },
   ];
   XLSX.utils.book_append_sheet(workbook, wsIngresos, 'Ingresos');
 
@@ -327,6 +341,8 @@ export function exportWorkbookToXlsx(params: {
     'Fecha Despacho',
     'Hora Despacho',
     'Estado',
+    'Tipo de Movimiento',
+    'Usuario Responsable',
   ];
   const salidasData = [
     salidasHeaders,
@@ -346,6 +362,8 @@ export function exportWorkbookToXlsx(params: {
         parsedDt.ddmmyyyy,
         parsedDt.hms,
         row.estado,
+        row.tipo_movimiento,
+        row.usuario_registro,
       ];
     }),
   ];
@@ -364,8 +382,50 @@ export function exportWorkbookToXlsx(params: {
     { wch: 16 },
     { wch: 14 },
     { wch: 14 },
+    { wch: 24 },
+    { wch: 26 },
   ];
   XLSX.utils.book_append_sheet(workbook, wsSalidas, 'Salidas_Isometricos');
+
+  // Sheet 4: Auditoria_Movimientos (cronológico)
+  const sortedAudit = [...auditLogs].sort((a, b) => {
+    const cmpFecha = a.fecha_hora.localeCompare(b.fecha_hora);
+    if (cmpFecha !== 0) return cmpFecha;
+    return a.id - b.id;
+  });
+
+  const auditHeaders = [
+    'Fecha',
+    'Hora',
+    'Usuario Responsable',
+    'Correo',
+    'Tipo de Movimiento',
+    'Detalle de la Operación',
+  ];
+  const auditData = [
+    auditHeaders,
+    ...sortedAudit.map((entry) => {
+      const parsed = parseDispatchDateTime(entry.fecha_hora);
+      return [
+        parsed.ddmmyyyy || entry.fecha_hora,
+        parsed.hms,
+        entry.usuario_nombre,
+        entry.usuario_correo,
+        entry.tipo_movimiento,
+        entry.detalle,
+      ];
+    }),
+  ];
+  const wsAudit = XLSX.utils.aoa_to_sheet(auditData);
+  wsAudit['!cols'] = [
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 26 },
+    { wch: 28 },
+    { wch: 26 },
+    { wch: 68 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, wsAudit, 'Auditoria_Movimientos');
 
   const now = new Date();
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
@@ -412,6 +472,8 @@ export function exportSalidasToXlsx(params: {
     'Fecha Despacho',
     'Hora Despacho',
     'Estado',
+    'Tipo de Movimiento',
+    'Usuario Responsable',
   ];
 
   const rowsData = salidas.map((row) => {
@@ -431,6 +493,8 @@ export function exportSalidasToXlsx(params: {
       parsedDt.ddmmyyyy,
       parsedDt.hms,
       row.estado,
+      row.tipo_movimiento,
+      row.usuario_registro,
     ];
   });
 
@@ -450,6 +514,8 @@ export function exportSalidasToXlsx(params: {
     { wch: 16 },
     { wch: 14 },
     { wch: 15 },
+    { wch: 24 },
+    { wch: 26 },
   ];
   XLSX.utils.book_append_sheet(workbook, ws, 'Salidas_Isometricos');
 
