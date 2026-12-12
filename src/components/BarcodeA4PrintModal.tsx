@@ -44,10 +44,10 @@ export const BarcodeA4PrintModal: React.FC<BarcodeA4PrintModalProps> = ({
             <ScanBarcode className="w-4 h-4 shrink-0 text-cyan-300" />
             <div>
               <h2 id="a4-print-modal-title" className="text-sm font-semibold">
-                Vista Previa de Impresión (Etiquetas 75mm × 43mm)
+                Vista Previa de Impresión A4 (Etiquetas 75mm × 43mm)
               </h2>
               <p className="text-[11px] text-cyan-100/90 font-mono-tabular">
-                {items.length} etiqueta(s) seleccionada(s) · 1 etiqueta por página exacta de 75mm × 43mm
+                {items.length} etiqueta(s) seleccionada(s) · 10 etiquetas por hoja A4 (2 col × 5 filas)
               </p>
             </div>
           </div>

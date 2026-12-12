@@ -212,14 +212,15 @@
 }
 
 @page {
-  size: 75mm 43mm;
-  margin: 0;
+  size: A4 portrait;
+  margin: 27mm 17mm 42mm 16mm; /* arriba, derecha, abajo, izquierda */
 }
 
 @media print {
   html,
   body {
-    width: 75mm !important;
+    width: 100% !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -241,8 +242,8 @@
     position: static !important;
     inset: auto !important;
     display: block !important;
-    width: 75mm !important;
-    height: 43mm !important;
+    width: 100% !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -253,7 +254,7 @@
     border-radius: 0 !important;
     box-shadow: none !important;
     max-width: none !important;
-    width: 75mm !important;
+    width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -280,7 +281,7 @@
     margin: 0 !important;
     overflow: visible !important;
     display: block !important;
-    width: 75mm !important;
+    width: 100% !important;
   }
 
   .a4-print-shell {
@@ -289,7 +290,7 @@
     box-shadow: none !important;
     max-width: none !important;
     max-height: none !important;
-    width: 75mm !important;
+    width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
@@ -299,12 +300,19 @@
   .a4-print-viewport {
     padding: 0 !important;
     margin: 0 !important;
+    width: 100% !important;
     background: #ffffff !important;
     overflow: visible !important;
   }
 
   .labels-75x43-grid {
-    display: block !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, 75mm) !important;
+    grid-auto-rows: 43mm !important;
+    justify-content: space-between !important;
+    row-gap: 3.25mm !important;
+    align-content: start !important;
+    width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
   }
@@ -316,23 +324,24 @@
     box-shadow: none !important;
     padding: 0 !important;
     margin: 0 !important;
+    width: 75mm !important;
+    height: 43mm !important;
+    box-sizing: border-box !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .label-75x43-page {
     width: 75mm !important;
     height: 43mm !important;
+    box-sizing: border-box !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: hidden !important;
-    page-break-after: always;
-    break-after: page;
-    page-break-inside: avoid;
-    break-inside: avoid;
-  }
-
-  .label-75x43-item-wrapper:last-child .label-75x43-page {
-    page-break-after: auto;
-    break-after: auto;
+    break-after: auto !important;
+    page-break-after: auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .warehouse-label-75x43 {
@@ -341,7 +350,9 @@
     box-sizing: border-box !important;
     border: 0.4mm solid #000000 !important;
     background-color: #ffffff !important;
-    page-break-inside: avoid;
-    break-inside: avoid;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
