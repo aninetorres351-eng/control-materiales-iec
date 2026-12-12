@@ -59,12 +59,16 @@ import {
   resolveSequentialCodesForBatch,
 } from './utils/codeGenerator';
 import {
+  combinePeruDateWithCurrentTime,
+  exportSalidasToXlsx,
   exportWorkbookToXlsx,
   findMasterItemByCode,
   formatFechaRetiro,
   formatQuantity,
+  getPeruTodayYmd,
   matchesCodigoQuery,
   normalizeScannerSearch,
+  replaceDatePreservingTime,
 } from './utils/formatters';
 import {
   calculateMasterStock,
@@ -767,6 +771,42 @@ export function App() {
     return true;
   };
 
+  const handleUpdateFechaRetiro = async (
+    row: MaterialIsometrico,
+    nextYmd: string
+  ) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) return;
+
+    setActionError(null);
+    const previousFecha = row.fecha_retiro;
+    const nextFecha = replaceDatePreservingTime(row.fecha_retiro, nextYmd);
+    if (nextFecha === previousFecha) return;
+
+    setMaterials((prev) =>
+      prev.map((m) => (m.id === row.id ? { ...m, fecha_retiro: nextFecha } : m))
+    );
+    setRowSaving(row.id, true);
+
+    const { error } = await supabase
+      .from('materiales_isometrico')
+      .update({ fecha_retiro: nextFecha })
+      .eq('id', row.id);
+
+    setRowSaving(row.id, false);
+
+    if (error) {
+      setMaterials((prev) =>
+        prev.map((m) =>
+          m.id === row.id ? { ...m, fecha_retiro: previousFecha } : m
+        )
+      );
+      setActionError(
+        `Error al actualizar fecha de despacho en fila ${row.id}: ${error.message}`
+      );
+    }
+  };
+
   const handleLookupWorkerByDni = async (
     dni: string
   ): Promise<Pick<Trabajador, 'dni' | 'nombre' | 'cargo'> | null> => {
@@ -798,7 +838,10 @@ export function App() {
     }
 
     setActionError(null);
-    const fechaActual = formatFechaRetiro(new Date());
+    const selectedYmd = /^\d{4}-\d{2}-\d{2}$/.test(req.fechaDespacho?.trim() ?? '')
+      ? req.fechaDespacho.trim()
+      : getPeruTodayYmd();
+    const fechaActual = combinePeruDateWithCurrentTime(selectedYmd);
     const cleanLinea = req.lineaN.trim();
     const cleanHoja = req.hoja.trim();
 
@@ -1551,6 +1594,21 @@ export function App() {
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                   Actualizar
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportSalidasToXlsx({
+                      salidas: filteredMaterials,
+                      masterItems,
+                    })
+                  }
+                  disabled={!isConfigured || filteredMaterials.length === 0}
+                  title="Exportar las filas visibles según los filtros activos a Excel (.xlsx)"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Exportar Salidas
+                </button>
                 {isAdmin && (
                   <ClearMenuButton
                     disabled={!isConfigured || loading || materials.length === 0}
@@ -1749,6 +1807,7 @@ export function App() {
               onLookupDni={handleLookupDni}
               onChangeEstado={handleChangeEstado}
               onAssignCodigo={handleAssignCodigoToRow}
+              onUpdateFechaRetiro={handleUpdateFechaRetiro}
               onDeleteRow={isAdmin ? handleDeleteMaterialRow : undefined}
               onToggleSelectRow={handleToggleSelectSalida}
               onToggleSelectAll={handleToggleSelectAllSalidas}

@@ -5,23 +5,163 @@ import type {
   MaterialIsometrico,
 } from '../types/database';
 
-export function formatFechaRetiro(date: Date = new Date()): string {
+/**
+ * Returns today's date in Peru (America/Lima, UTC-5) formatted as YYYY-MM-DD.
+ */
+export function getPeruTodayYmd(date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  const limaMs = date.getTime() - 5 * 60 * 60 * 1000;
+  const d = new Date(limaMs);
   const pad = (n: number) => String(n).padStart(2, '0');
-  const day = pad(date.getDate());
-  const month = pad(date.getMonth() + 1);
-  const year = date.getFullYear();
-  const hours = pad(date.getHours());
-  const minutes = pad(date.getMinutes());
-  const seconds = pad(date.getSeconds());
-  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+/**
+ * Returns exact current local time in Peru (America/Lima, UTC-5) as HH:mm:ss.
+ */
+export function getPeruCurrentHms(date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/Lima',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    let hour = parts.find((p) => p.type === 'hour')?.value ?? '00';
+    if (hour === '24') hour = '00';
+    const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    const second = parts.find((p) => p.type === 'second')?.value ?? '00';
+    return `${hour}:${minute}:${second}`;
+  } catch {
+    const limaMs = date.getTime() - 5 * 60 * 60 * 1000;
+    const d = new Date(limaMs);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  }
+}
+
+/**
+ * Combines a YYYY-MM-DD date string with current Peru HH:mm:ss and -05:00 offset.
+ */
+export function combinePeruDateWithCurrentTime(
+  ymd: string,
+  now: Date = new Date()
+): string {
+  const cleanYmd = /^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())
+    ? ymd.trim()
+    : getPeruTodayYmd(now);
+  return `${cleanYmd}T${getPeruCurrentHms(now)}-05:00`;
+}
+
+export interface ParsedDispatchDateTime {
+  ymd: string;
+  ddmmyyyy: string;
+  hms: string;
+  tz: string;
+}
+
+/**
+ * Pure string parser for fecha_retiro (ISO "2026-12-12T07:11:24-05:00" or legacy "12/12/2026 07:11:24").
+ * Never invokes new Date(str) in UTC, avoiding off-by-one day shifts.
+ */
+export function parseDispatchDateTime(raw: string): ParsedDispatchDateTime {
+  const value = (raw ?? '').trim();
+  if (!value) {
+    return { ymd: '', ddmmyyyy: '', hms: '', tz: '-05:00' };
+  }
+
+  const isoMatch = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:?\d{2}|Z)?)?/i
+  );
+  if (isoMatch) {
+    const [, yyyy, mm, dd, hms = '', tz = '-05:00'] = isoMatch;
+    return {
+      ymd: `${yyyy}-${mm}-${dd}`,
+      ddmmyyyy: `${dd}/${mm}/${yyyy}`,
+      hms,
+      tz,
+    };
+  }
+
+  const latamMatch = value.match(
+    /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}:\d{2}))?/
+  );
+  if (latamMatch) {
+    const [, dd, mm, yyyy, hms = ''] = latamMatch;
+    return {
+      ymd: `${yyyy}-${mm}-${dd}`,
+      ddmmyyyy: `${dd}/${mm}/${yyyy}`,
+      hms,
+      tz: '-05:00',
+    };
+  }
+
+  return { ymd: '', ddmmyyyy: '', hms: '', tz: '-05:00' };
+}
+
+/**
+ * Replaces ONLY YYYY-MM-DD in an existing timestamp string while preserving
+ * exact HH:mm:ss and timezone (-05:00).
+ */
+export function replaceDatePreservingTime(
+  existingRaw: string,
+  nextYmd: string,
+  fallbackNow: Date = new Date()
+): string {
+  const cleanYmd = nextYmd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanYmd)) {
+    return existingRaw;
+  }
+
+  const trimmed = (existingRaw ?? '').trim();
+  if (!trimmed) {
+    return `${cleanYmd}T${getPeruCurrentHms(fallbackNow)}-05:00`;
+  }
+
+  const isoPrefixMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})(.*)$/);
+  if (isoPrefixMatch) {
+    const suffix = isoPrefixMatch[2];
+    if (suffix && /\d{2}:\d{2}:\d{2}/.test(suffix)) {
+      const hasOffset = /([+-]\d{2}:?\d{2}|Z)$/i.test(suffix);
+      return hasOffset ? `${cleanYmd}${suffix}` : `${cleanYmd}${suffix}-05:00`;
+    }
+    return `${cleanYmd}T${getPeruCurrentHms(fallbackNow)}-05:00`;
+  }
+
+  const latamMatch = trimmed.match(
+    /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}:\d{2}))?/
+  );
+  if (latamMatch) {
+    const hms = latamMatch[4] || getPeruCurrentHms(fallbackNow);
+    return `${cleanYmd}T${hms}-05:00`;
+  }
+
+  return `${cleanYmd}T${getPeruCurrentHms(fallbackNow)}-05:00`;
+}
+
+export function formatFechaRetiro(date: Date = new Date()): string {
+  return combinePeruDateWithCurrentTime(getPeruTodayYmd(date), date);
 }
 
 export function formatFechaCorta(date: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const day = pad(date.getDate());
-  const month = pad(date.getMonth() + 1);
-  const year = date.getFullYear();
-  return `${day}/${month}/${year}`;
+  const [yyyy, mm, dd] = getPeruTodayYmd(date).split('-');
+  return `${dd}/${mm}/${yyyy}`;
 }
 
 export function parseNumericInput(raw: string): number {
@@ -184,25 +324,30 @@ export function exportWorkbookToXlsx(params: {
     'DNI',
     'Nombre',
     'Cargo',
-    'Fecha/Hora Despacho',
+    'Fecha Despacho',
+    'Hora Despacho',
     'Estado',
   ];
   const salidasData = [
     salidasHeaders,
-    ...salidas.map((row) => [
-      row.hoja,
-      row.linea_n,
-      codeByDesc.get(row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '',
-      row.descripcion,
-      row.categoria,
-      row.cant_ret,
-      row.unidad,
-      row.dni,
-      row.nombre,
-      row.cargo,
-      row.fecha_retiro,
-      row.estado,
-    ]),
+    ...salidas.map((row) => {
+      const parsedDt = parseDispatchDateTime(row.fecha_retiro);
+      return [
+        row.hoja,
+        row.linea_n,
+        codeByDesc.get(row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '',
+        row.descripcion,
+        row.categoria,
+        row.cant_ret,
+        row.unidad,
+        row.dni,
+        row.nombre,
+        row.cargo,
+        parsedDt.ddmmyyyy,
+        parsedDt.hms,
+        row.estado,
+      ];
+    }),
   ];
   const wsSalidas = XLSX.utils.aoa_to_sheet(salidasData);
   wsSalidas['!cols'] = [
@@ -216,7 +361,8 @@ export function exportWorkbookToXlsx(params: {
     { wch: 12 },
     { wch: 28 },
     { wch: 22 },
-    { wch: 24 },
+    { wch: 16 },
+    { wch: 14 },
     { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(workbook, wsSalidas, 'Salidas_Isometricos');
@@ -232,4 +378,81 @@ export function exportWorkbookToXlsx(params: {
     workbook,
     filename ?? `Control_Materiales_IEC_Malvinas_${stamp}.xlsx`
   );
+}
+
+/**
+ * Exports currently visible (filtered) Salidas rows to an Excel (.xlsx) report
+ * named reporte_salidas_YYYY-MM-DD.xlsx.
+ */
+export function exportSalidasToXlsx(params: {
+  salidas: MaterialIsometrico[];
+  masterItems: MasterStockItem[];
+  filename?: string;
+}): void {
+  const { salidas, masterItems, filename } = params;
+
+  const codeByDesc = new Map<string, string>();
+  for (const item of masterItems) {
+    if (item.codigo && !codeByDesc.has(item.normalizedDesc)) {
+      codeByDesc.set(item.normalizedDesc, item.codigo);
+    }
+  }
+
+  const headers = [
+    'Hoja',
+    'Línea N°',
+    'Código',
+    'Descripción',
+    'Categoría',
+    'Cant. Retirada',
+    'Unidad',
+    'DNI',
+    'Nombre',
+    'Cargo',
+    'Fecha Despacho',
+    'Hora Despacho',
+    'Estado',
+  ];
+
+  const rowsData = salidas.map((row) => {
+    const parsedDt = parseDispatchDateTime(row.fecha_retiro);
+    const normalizedDesc = row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase();
+    return [
+      row.hoja,
+      row.linea_n,
+      codeByDesc.get(normalizedDesc) ?? '',
+      row.descripcion,
+      row.categoria,
+      row.cant_ret,
+      row.unidad,
+      row.dni,
+      row.nombre,
+      row.cargo,
+      parsedDt.ddmmyyyy,
+      parsedDt.hms,
+      row.estado,
+    ];
+  });
+
+  const workbook = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rowsData]);
+  ws['!cols'] = [
+    { wch: 10 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 48 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 28 },
+    { wch: 22 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 15 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, ws, 'Salidas_Isometricos');
+
+  const todayYmd = getPeruTodayYmd();
+  XLSX.writeFile(workbook, filename ?? `reporte_salidas_${todayYmd}.xlsx`);
 }

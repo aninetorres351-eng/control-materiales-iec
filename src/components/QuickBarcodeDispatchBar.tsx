@@ -21,6 +21,7 @@ import type {
 import {
   findMasterItemByCode,
   formatQuantity,
+  getPeruTodayYmd,
   matchesCodigoQuery,
   normalizeScannerSearch,
   parseNumericInput,
@@ -42,6 +43,7 @@ export interface BatchDispatchRequest {
   items: QuickCartItem[];
   lineaN: string;
   hoja: string;
+  fechaDespacho: string;
   worker: Pick<Trabajador, 'dni' | 'nombre' | 'cargo'>;
 }
 
@@ -81,7 +83,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   const hojaInputRef = useRef<HTMLInputElement | null>(null);
   const searchBoxContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // 1. Encabezado Único del Despacho (3 campos fijos para todo el carrito)
+  // 1. Encabezado Único del Despacho (campos fijos para todo el carrito)
   const [dniDraft, setDniDraft] = useState('');
   const [resolvedWorker, setResolvedWorker] = useState<Pick<
     Trabajador,
@@ -91,6 +93,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   const [dniNotFound, setDniNotFound] = useState<string | null>(null);
   const [lineaDraft, setLineaDraft] = useState('');
   const [hojaDraft, setHojaDraft] = useState('');
+  const [fechaDraft, setFechaDraft] = useState<string>(() => getPeruTodayYmd());
 
   // 2. Buscador de Código de Barras / Producto + Dropdown manual
   const [codeDraft, setCodeDraft] = useState('');
@@ -454,6 +457,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     setDniNotFound(null);
     setLineaDraft('');
     setHojaDraft('');
+    setFechaDraft(getPeruTodayYmd());
     setCodeDraft('');
     setDropdownOpen(false);
     setCartItems([]);
@@ -537,10 +541,15 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       return;
     }
 
+    const cleanFecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaDraft.trim())
+      ? fechaDraft.trim()
+      : getPeruTodayYmd();
+
     setPendingConfirm({
       items: cartItems,
       lineaN: cleanLinea,
       hoja: cleanHoja,
+      fechaDespacho: cleanFecha,
       worker: workerForBatch,
     });
   };
@@ -580,6 +589,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     setDniNotFound(null);
     setLineaDraft('');
     setHojaDraft('');
+    setFechaDraft(getPeruTodayYmd());
     refocusBarcodeInput();
   };
 
@@ -646,7 +656,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-start">
               {/* 1. DNI Trabajador + Nombre/Cargo autocompletado */}
-              <div className="sm:col-span-2 lg:col-span-6">
+              <div className="sm:col-span-2 lg:col-span-5">
                 <label
                   htmlFor="batch-dni-trabajador"
                   className="block text-[11px] font-bold text-slate-700 mb-1"
@@ -654,7 +664,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                   DNI Trabajador *
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2 items-stretch">
-                  <div className="relative sm:w-36 shrink-0">
+                  <div className="relative sm:w-32 shrink-0">
                     <input
                       ref={dniInputRef}
                       id="batch-dni-trabajador"
@@ -727,7 +737,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
               </div>
 
               {/* 2. Línea N° */}
-              <div className="lg:col-span-4">
+              <div className="lg:col-span-3">
                 <label
                   htmlFor="batch-linea-n"
                   className="block text-[11px] font-bold text-slate-700 mb-1"
@@ -786,6 +796,26 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                   }}
                   placeholder="Ej. 1 / 01"
                   className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                />
+              </div>
+
+              {/* 4. Fecha de Despacho (América/Lima YYYY-MM-DD) */}
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="batch-fecha-despacho"
+                  className="block text-[11px] font-bold text-slate-700 mb-1"
+                >
+                  Fecha de Despacho *
+                </label>
+                <input
+                  id="batch-fecha-despacho"
+                  type="date"
+                  value={fechaDraft}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setFechaDraft(e.target.value);
+                  }}
+                  className="w-full h-9 px-2 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600 cursor-pointer"
                 />
               </div>
             </div>
@@ -1169,6 +1199,12 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                     N° de Hoja:{' '}
                     <span className="font-mono-tabular font-bold text-[#0f2942]">
                       {pendingConfirm.hoja}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-700">
+                    Fecha de Despacho:{' '}
+                    <span className="font-mono-tabular font-bold text-[#0f2942]">
+                      {pendingConfirm.fechaDespacho.split('-').reverse().join('/')}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 pt-0.5 font-mono-tabular">

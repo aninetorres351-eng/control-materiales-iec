@@ -15,6 +15,7 @@ import type {
 import {
   formatQuantity,
   normalizeScannerSearch,
+  parseDispatchDateTime,
   parseNumericInput,
 } from '../utils/formatters';
 import { normalizeMaterialText, roundQty } from '../utils/stockCalculator';
@@ -33,6 +34,7 @@ interface MaterialsTableProps {
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
   onAssignCodigo: (row: MaterialIsometrico, codigoValue: string) => Promise<boolean>;
+  onUpdateFechaRetiro: (row: MaterialIsometrico, nextYmd: string) => Promise<void>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
   onToggleSelectRow?: (id: number) => void;
   onToggleSelectAll?: () => void;
@@ -52,6 +54,7 @@ interface MaterialRowItemProps {
   onLookupDni: (row: MaterialIsometrico, dniValue: string) => Promise<void>;
   onChangeEstado: (row: MaterialIsometrico, nextEstado: EstadoMaterial) => Promise<void>;
   onAssignCodigo: (row: MaterialIsometrico, codigoValue: string) => Promise<boolean>;
+  onUpdateFechaRetiro: (row: MaterialIsometrico, nextYmd: string) => Promise<void>;
   onDeleteRow?: (row: MaterialIsometrico) => Promise<void>;
   onToggleSelect?: (id: number) => void;
 }
@@ -67,13 +70,16 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   onLookupDni,
   onChangeEstado,
   onAssignCodigo,
+  onUpdateFechaRetiro,
   onDeleteRow,
   onToggleSelect,
 }) => {
   const linkedCodigo = masterStock?.codigo ?? '';
+  const parsedFecha = parseDispatchDateTime(row.fecha_retiro);
   const [codigoDraft, setCodigoDraft] = useState<string>(linkedCodigo);
   const [cantDraft, setCantDraft] = useState<string>(formatQuantity(row.cant_ret));
   const [dniDraft, setDniDraft] = useState<string>(row.dni ?? '');
+  const [fechaDraft, setFechaDraft] = useState<string>(parsedFecha.ymd);
 
   useEffect(() => {
     setCodigoDraft(linkedCodigo);
@@ -86,6 +92,20 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   useEffect(() => {
     setDniDraft(row.dni ?? '');
   }, [row.dni]);
+
+  useEffect(() => {
+    setFechaDraft(parsedFecha.ymd);
+  }, [parsedFecha.ymd]);
+
+  const commitFecha = async (candidateYmd: string) => {
+    const clean = candidateYmd.trim();
+    if (!/^(19|20)\d{2}-\d{2}-\d{2}$/.test(clean)) {
+      setFechaDraft(parsedFecha.ymd);
+      return;
+    }
+    if (clean === parsedFecha.ymd) return;
+    await onUpdateFechaRetiro(row, clean);
+  };
 
   const commitCodigo = async () => {
     const cleaned = normalizeScannerSearch(codigoDraft).trim();
@@ -293,9 +313,34 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
         {row.cargo || <span className="text-slate-400">—</span>}
       </td>
 
-      {/* 12. Fecha y Hora de Despacho */}
-      <td className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-slate-800">
-        {row.fecha_retiro || <span className="text-slate-400">—</span>}
+      {/* 12. Fecha y Hora de Despacho (Fecha editable para regularizaciones; Hora fija solo lectura) */}
+      <td className="border-r border-slate-200 px-1.5 py-1 whitespace-nowrap">
+        <div className="flex items-center gap-1.5">
+          <input
+            type="date"
+            aria-label={`Fecha de despacho fila ${row.id}`}
+            value={fechaDraft}
+            onChange={(e) => {
+              const val = e.target.value;
+              setFechaDraft(val);
+              if (/^(19|20)\d{2}-\d{2}-\d{2}$/.test(val)) {
+                void commitFecha(val);
+              }
+            }}
+            onBlur={() => {
+              if (fechaDraft !== parsedFecha.ymd) {
+                void commitFecha(fechaDraft);
+              }
+            }}
+            className="h-7 px-1.5 font-mono-tabular text-[11px] font-medium bg-white/95 border border-slate-300 rounded-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-600 cursor-pointer"
+          />
+          <span
+            title="Hora exacta registrada (solo lectura)"
+            className="font-mono-tabular text-[11px] font-semibold text-slate-700 whitespace-nowrap select-all"
+          >
+            {parsedFecha.hms || '—'}
+          </span>
+        </div>
       </td>
 
       {/* 13. Estado */}
@@ -359,6 +404,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onLookupDni,
   onChangeEstado,
   onAssignCodigo,
+  onUpdateFechaRetiro,
   onDeleteRow,
   onToggleSelectRow,
   onToggleSelectAll,
@@ -377,7 +423,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'DNI', align: 'text-left', width: 'w-24' },
     { label: 'Nombre', align: 'text-left', width: 'min-w-[125px]' },
     { label: 'Cargo', align: 'text-left', width: 'min-w-[100px]' },
-    { label: 'Fecha/Hora Despacho', align: 'text-left', width: 'w-36' },
+    { label: 'Fecha/Hora Despacho', align: 'text-left', width: 'min-w-[185px]' },
     { label: 'Estado', align: 'text-left', width: 'w-32' },
     ...(isAdmin ? [{ label: 'Acción', align: 'text-center', width: 'w-12' }] : []),
   ];
@@ -520,6 +566,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   onLookupDni={onLookupDni}
                   onChangeEstado={onChangeEstado}
                   onAssignCodigo={onAssignCodigo}
+                  onUpdateFechaRetiro={onUpdateFechaRetiro}
                   onDeleteRow={onDeleteRow}
                   onToggleSelect={onToggleSelectRow}
                 />
