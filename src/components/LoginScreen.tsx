@@ -181,12 +181,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <div className="relative flex items-center py-1">
             <div className="flex-grow border-t border-slate-200" />
             <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
-              o acceso para despachadores
+              o acceso para operadores
             </span>
             <div className="flex-grow border-t border-slate-200" />
           </div>
 
-          {/* Email / Username + Password Form for Dispatchers */}
+          {/* Email / Username + Password Form for Operators */}
           <form onSubmit={handlePasswordLogin} className="space-y-3.5">
             <div>
               <label
@@ -203,7 +203,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="despacho1@sepcon.com"
+                  placeholder="operador@sepcon.com"
                   disabled={!isConfigured}
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] disabled:bg-slate-100"
                   required

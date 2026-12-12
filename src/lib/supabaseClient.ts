@@ -101,13 +101,15 @@ export function getSupabaseClient(): SupabaseClient | null {
 
 /**
  * Cliente secundario sin persistencia de sesión para registrar cuentas de
- * despachadores desde el panel de Administración sin cerrar la sesión actual.
+ * operadores desde el panel de Administración sin cerrar la sesión actual.
  */
 export function createSecondaryAuthClient(): SupabaseClient | null {
   const config = getSupabaseConfig();
   if (!config.url || !config.anonKey) {
     return null;
   }
+
+  const memoryStore = new Map<string, string>();
 
   try {
     return createClient(config.url, config.anonKey, {
@@ -116,12 +118,56 @@ export function createSecondaryAuthClient(): SupabaseClient | null {
         autoRefreshToken: false,
         detectSessionInUrl: false,
         storageKey: 'iec_malvinas_secondary_signup_noop',
+        storage: {
+          getItem: (key) => memoryStore.get(key) ?? null,
+          setItem: (key, value) => {
+            memoryStore.set(key, value);
+          },
+          removeItem: (key) => {
+            memoryStore.delete(key);
+          },
+        },
       },
     });
   } catch {
     return null;
   }
 }
+
+export const PERFILES_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para habilitar la tabla perfiles
+CREATE TABLE IF NOT EXISTS public.perfiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  rol TEXT NOT NULL DEFAULT 'operador' CHECK (rol IN ('admin', 'operador', 'despachador')),
+  activo BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_perfiles_email ON public.perfiles (email);
+
+ALTER TABLE public.perfiles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Lectura perfiles autenticados" ON public.perfiles;
+CREATE POLICY "Lectura perfiles autenticados" ON public.perfiles
+  FOR SELECT TO authenticated
+  USING (auth.uid() = id OR (auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
+
+DROP POLICY IF EXISTS "Admin inserta perfiles" ON public.perfiles;
+CREATE POLICY "Admin inserta perfiles" ON public.perfiles
+  FOR INSERT TO authenticated
+  WITH CHECK ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
+
+DROP POLICY IF EXISTS "Admin actualiza perfiles" ON public.perfiles;
+CREATE POLICY "Admin actualiza perfiles" ON public.perfiles
+  FOR UPDATE TO authenticated
+  USING ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com')
+  WITH CHECK ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
+
+DROP POLICY IF EXISTS "Admin elimina perfiles" ON public.perfiles;
+CREATE POLICY "Admin elimina perfiles" ON public.perfiles
+  FOR DELETE TO authenticated
+  USING ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');`;
 
 export const SUPABASE_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para IEC Planta de Gas Malvinas
 
@@ -163,27 +209,16 @@ CREATE TABLE IF NOT EXISTS public.ingresos_almacen (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.usuarios_app (
-  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  nombre TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE,
-  rol TEXT NOT NULL DEFAULT 'despachador' CHECK (rol IN ('admin', 'despachador')),
-  activo BOOLEAN NOT NULL DEFAULT true,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
 CREATE INDEX IF NOT EXISTS idx_materiales_linea_n ON public.materiales_isometrico (linea_n);
 CREATE INDEX IF NOT EXISTS idx_materiales_estado ON public.materiales_isometrico (estado);
 CREATE INDEX IF NOT EXISTS idx_ingresos_descripcion ON public.ingresos_almacen (descripcion);
 CREATE INDEX IF NOT EXISTS idx_ingresos_codigo ON public.ingresos_almacen (codigo);
 CREATE INDEX IF NOT EXISTS idx_trabajadores_dni ON public.trabajadores (dni);
-CREATE INDEX IF NOT EXISTS idx_usuarios_app_email ON public.usuarios_app (email);
 
 -- Habilitar Row Level Security (RLS)
 ALTER TABLE public.trabajadores ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.materiales_isometrico ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ingresos_almacen ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.usuarios_app ENABLE ROW LEVEL SECURITY;
 
 -- Políticas para trabajadores
 DROP POLICY IF EXISTS "Acceso trabajadores autenticados" ON public.trabajadores;
@@ -202,24 +237,5 @@ DROP POLICY IF EXISTS "Acceso ingresos autenticados" ON public.ingresos_almacen;
 CREATE POLICY "Acceso ingresos autenticados" ON public.ingresos_almacen
   FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
--- Políticas para usuarios_app (lectura para verificar rol/estado y gestión por el Admin)
-DROP POLICY IF EXISTS "Lectura usuarios_app autenticados" ON public.usuarios_app;
-CREATE POLICY "Lectura usuarios_app autenticados" ON public.usuarios_app
-  FOR SELECT TO authenticated USING (true);
-
-DROP POLICY IF EXISTS "Admin inserta usuarios_app" ON public.usuarios_app;
-CREATE POLICY "Admin inserta usuarios_app" ON public.usuarios_app
-  FOR INSERT TO authenticated
-  WITH CHECK ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
-
-DROP POLICY IF EXISTS "Admin actualiza usuarios_app" ON public.usuarios_app;
-CREATE POLICY "Admin actualiza usuarios_app" ON public.usuarios_app
-  FOR UPDATE TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com')
-  WITH CHECK ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
-
-DROP POLICY IF EXISTS "Admin elimina usuarios_app" ON public.usuarios_app;
-CREATE POLICY "Admin elimina usuarios_app" ON public.usuarios_app
-  FOR DELETE TO authenticated
-  USING ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');
+${PERFILES_SETUP_SQL}
 `;

@@ -517,20 +517,16 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                         Sin materiales en inventario isométrico
                       </h3>
                       <p className="text-sm text-slate-600 mb-4">
-                        {isAdmin
-                          ? 'Registra despachos desde el carrito superior o pega filas desde Excel.'
-                          : 'Aún no hay salidas registradas. Utiliza el Despacho Rápido por Código arriba para comenzar.'}
+                        Registra despachos desde el carrito superior o pega filas desde Excel.
                       </p>
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={onOpenImport}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <FileSpreadsheet className="w-4 h-4" />
-                          Importar Materiales (Pegar desde Excel)
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenImport}
+                        className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-4 h-4" />
+                        Importar Materiales (Pegar desde Excel)
+                      </button>
                     </div>
                   ) : (
                     <div className="max-w-md mx-auto">

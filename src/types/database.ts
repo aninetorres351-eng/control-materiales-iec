@@ -1,12 +1,12 @@
 export type EstadoMaterial = 'POR RETIRAR' | 'RETIRADO';
 
-export type UserRole = 'admin' | 'despachador';
+export type UserRole = 'admin' | 'operador' | 'despachador';
 
-export type MainWorkspaceTab = 'salidas' | 'ingresos' | 'master';
+export type MainWorkspaceTab = 'salidas' | 'ingresos' | 'master' | 'usuarios';
 
 export type EstadoStock = 'CON STOCK' | 'STOCK BAJO' | 'SIN STOCK';
 
-export interface UsuarioApp {
+export interface PerfilUsuario {
   id: string;
   nombre: string;
   email: string;
@@ -14,6 +14,8 @@ export interface UsuarioApp {
   activo: boolean;
   created_at?: string;
 }
+
+export type UsuarioApp = PerfilUsuario;
 
 export interface AuthSessionProfile {
   id: string;

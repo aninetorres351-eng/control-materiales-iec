@@ -54,7 +54,7 @@ export interface BatchDispatchResult {
 
 interface QuickBarcodeDispatchBarProps {
   isConfigured: boolean;
-  isAdmin: boolean;
+  isAdmin?: boolean;
   masterItems: MasterStockItem[];
   materials: MaterialIsometrico[];
   distinctLineas: string[];
@@ -69,7 +69,6 @@ interface QuickBarcodeDispatchBarProps {
 
 export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = ({
   isConfigured,
-  isAdmin,
   masterItems,
   materials,
   distinctLineas,
@@ -716,7 +715,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                           <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                           DNI <strong>{dniNotFound}</strong> no hallado
                         </span>
-                        {isAdmin && onOpenAddWorker && (
+                        {onOpenAddWorker && (
                           <button
                             type="button"
                             onClick={() => onOpenAddWorker(dniNotFound)}

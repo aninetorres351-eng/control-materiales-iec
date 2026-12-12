@@ -6,6 +6,7 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  KeyRound,
   Layers,
   Loader2,
   LogOut,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { BarcodeA4PrintModal } from './components/BarcodeA4PrintModal';
 import { BarcodeLabelModal } from './components/BarcodeLabelModal';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ClearMenuButton } from './components/ClearMenuButton';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ImportIngresosModal } from './components/ImportIngresosModal';
@@ -36,7 +38,7 @@ import {
   type BatchDispatchResult,
 } from './components/QuickBarcodeDispatchBar';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
-import { UsersManagementModal } from './components/UsersManagementModal';
+import { UsersPanel } from './components/UsersPanel';
 import { WorkersModal } from './components/WorkersModal';
 import {
   ADMIN_EMAIL,
@@ -121,7 +123,7 @@ export function App() {
   const [pendingDniRowId, setPendingDniRowId] = useState<number | null>(null);
   const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
   const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
-  const [isUsersOpen, setIsUsersOpen] = useState<boolean>(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState<boolean>(false);
   const [barcodeItem, setBarcodeItem] = useState<MasterStockItem | null>(null);
   const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
   const [isA4PreviewOpen, setIsA4PreviewOpen] = useState<boolean>(false);
@@ -152,6 +154,12 @@ export function App() {
   const isConfigured = supabaseConfig.source !== 'none';
   const isAdmin = currentUser?.rol === 'admin';
 
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'usuarios') {
+      setActiveTab('salidas');
+    }
+  }, [isAdmin, activeTab]);
+
   const resolveSession = useCallback(async (session: Session | null) => {
     const supabase = getSupabaseClient();
     if (!supabase || !session?.user) {
@@ -179,51 +187,101 @@ export function App() {
       return;
     }
 
-    let appUser: { nombre: string; email: string; activo: boolean } | null = null;
+    type ProfileRow = { nombre: string; email: string; rol?: string; activo: boolean };
+    let profileRow: ProfileRow | null = null;
+    let profileTableActive = false;
 
-    const byIdRes = await supabase
-      .from('usuarios_app')
-      .select('nombre, email, activo')
+    const isMissingTableError = (err: { code?: string; message?: string } | null) => {
+      if (!err) return false;
+      const msg = (err.message ?? '').toLowerCase();
+      return (
+        err.code === '42P01' ||
+        err.code === 'PGRST205' ||
+        msg.includes('does not exist') ||
+        msg.includes('could not find the table')
+      );
+    };
+
+    const perfilesById = await supabase
+      .from('perfiles')
+      .select('nombre, email, rol, activo')
       .eq('id', session.user.id)
       .maybeSingle();
 
-    if (!byIdRes.error && byIdRes.data) {
-      appUser = byIdRes.data as { nombre: string; email: string; activo: boolean };
-    } else if (email) {
-      const byEmailRes = await supabase
-        .from('usuarios_app')
-        .select('nombre, email, activo')
-        .eq('email', email)
-        .maybeSingle();
-
-      if (!byEmailRes.error && byEmailRes.data) {
-        appUser = byEmailRes.data as { nombre: string; email: string; activo: boolean };
+    if (!isMissingTableError(perfilesById.error)) {
+      profileTableActive = true;
+      if (!perfilesById.error && perfilesById.data) {
+        profileRow = perfilesById.data as ProfileRow;
+      } else if (email) {
+        const perfilesByEmail = await supabase
+          .from('perfiles')
+          .select('nombre, email, rol, activo')
+          .eq('email', email)
+          .maybeSingle();
+        if (!perfilesByEmail.error && perfilesByEmail.data) {
+          profileRow = perfilesByEmail.data as ProfileRow;
+        }
       }
     }
 
-    if (appUser && appUser.activo === false) {
+    // Respaldo compatible con tabla anterior usuarios_app si aún no fue migrada
+    if (!profileRow) {
+      const legacyById = await supabase
+        .from('usuarios_app')
+        .select('nombre, email, rol, activo')
+        .eq('id', session.user.id)
+        .maybeSingle();
+
+      if (!isMissingTableError(legacyById.error)) {
+        profileTableActive = true;
+        if (!legacyById.error && legacyById.data) {
+          profileRow = legacyById.data as ProfileRow;
+        } else if (email) {
+          const legacyByEmail = await supabase
+            .from('usuarios_app')
+            .select('nombre, email, rol, activo')
+            .eq('email', email)
+            .maybeSingle();
+          if (!legacyByEmail.error && legacyByEmail.data) {
+            profileRow = legacyByEmail.data as ProfileRow;
+          }
+        }
+      }
+    }
+
+    if (profileRow && profileRow.activo === false) {
       await supabase.auth.signOut();
       setCurrentUser(null);
       setAuthError(
-        'Tu cuenta se encuentra inactiva en usuarios_app. Contacta al Administrador para reactivar tu acceso.'
+        'Tu cuenta se encuentra desactivada. Contacta al Administrador para reactivar tu acceso.'
+      );
+      setAuthChecking(false);
+      return;
+    }
+
+    if (profileTableActive && !profileRow) {
+      await supabase.auth.signOut();
+      setCurrentUser(null);
+      setAuthError(
+        'Tu cuenta no tiene un perfil activo autorizado. Solicita acceso al Administrador.'
       );
       setAuthChecking(false);
       return;
     }
 
     const fallbackName =
-      appUser?.nombre ||
+      profileRow?.nombre ||
       (session.user.user_metadata?.nombre as string | undefined) ||
       (session.user.user_metadata?.full_name as string | undefined) ||
       email ||
-      'Despachador';
+      'Operador';
 
     setAuthError(null);
     setCurrentUser({
       id: session.user.id,
       email,
       nombre: fallbackName,
-      rol: 'despachador',
+      rol: 'operador',
       activo: true,
     });
     setAuthChecking(false);
@@ -358,7 +416,8 @@ export function App() {
     setIsWorkersOpen(false);
     setIsImportOpen(false);
     setIsImportIngresosOpen(false);
-    setIsUsersOpen(false);
+    setIsChangePasswordOpen(false);
+    setActiveTab('salidas');
     setBarcodeItem(null);
     setSelectedMasterKeys([]);
     setIsA4PreviewOpen(false);
@@ -921,7 +980,7 @@ export function App() {
 
   const handleAddSingleIngreso = async (input: NewIngresoInput): Promise<boolean> => {
     const supabase = getSupabaseClient();
-    if (!supabase || !currentUser || !isAdmin) return false;
+    if (!supabase || !currentUser) return false;
 
     setActionError(null);
 
@@ -1145,7 +1204,6 @@ export function App() {
   };
 
   const handleOpenAddWorkerForDni = (rowId: number, dni: string) => {
-    if (!isAdmin) return;
     setPendingDniRowId(rowId);
     setWorkersInitialDni(dni);
     setIsWorkersOpen(true);
@@ -1265,40 +1323,27 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingDniRowId(null);
-                    setWorkersInitialDni('');
-                    setIsWorkersOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Users className="w-3.5 h-3.5 text-cyan-300" />
-                  Base de Trabajadores
-                </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingDniRowId(null);
+                setWorkersInitialDni('');
+                setIsWorkersOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-cyan-300" />
+              Base de Trabajadores
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsImportOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-cyan-50 hover:bg-white rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-700" />
-                  Importar Materiales (Pegar desde Excel)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsUsersOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-cyan-300" />
-                  Gestión de Usuarios
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => setIsImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-cyan-50 hover:bg-white rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-700" />
+              Importar Materiales (Pegar desde Excel)
+            </button>
 
             <button
               type="button"
@@ -1333,16 +1378,25 @@ export function App() {
               </button>
             )}
 
-            {/* Authenticated User & Logout */}
-            <div className="flex items-center gap-3 pl-3 ml-1 border-l border-cyan-500/35">
+            {/* Authenticated User, Change Password & Logout */}
+            <div className="flex items-center gap-2.5 pl-3 ml-1 border-l border-cyan-500/35">
               <div className="text-right leading-tight">
                 <div className="text-xs font-semibold text-white max-w-[180px] truncate">
                   {currentUser.nombre}
                 </div>
                 <div className="text-[11px] text-cyan-200 whitespace-nowrap">
-                  {currentUser.rol === 'admin' ? 'Admin' : 'Despachador'}
+                  {currentUser.rol === 'admin' ? 'Admin' : 'Operador'}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setIsChangePasswordOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-cyan-100 bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-cyan-300" />
+                Cambiar contraseña
+              </button>
 
               <button
                 type="button"
@@ -1359,7 +1413,7 @@ export function App() {
         </div>
       </header>
 
-      {/* 3 Main Navigation Tabs below the petroleum-navy header */}
+      {/* Main Navigation Tabs below the petroleum-navy header */}
       <nav
         aria-label="Módulos principales de almacén"
         className="relative z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 shadow-2xs no-print"
@@ -1412,6 +1466,21 @@ export function App() {
               ({masterItems.length})
             </span>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('usuarios')}
+              className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-auto ${
+                activeTab === 'usuarios'
+                  ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
+                  : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-cyan-700" />
+              Usuarios
+            </button>
+          )}
         </div>
       </nav>
 
@@ -1449,7 +1518,6 @@ export function App() {
               onLookupWorker={handleLookupWorkerByDni}
               onRegisterBatchDispatch={handleBatchBarcodeDispatch}
               onOpenAddWorker={(dni) => {
-                if (!isAdmin) return;
                 setPendingDniRowId(null);
                 setWorkersInitialDni(dni);
                 setIsWorkersOpen(true);
@@ -1724,25 +1792,22 @@ export function App() {
                     </strong>{' '}
                     no está registrado en la tabla{' '}
                     <span className="font-mono-tabular">trabajadores</span>.
-                    {!isAdmin && ' Solicita al Administrador registrarlo.'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleOpenAddWorkerForDni(
-                          unregisteredAlert.rowId,
-                          unregisteredAlert.dni
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Agregar Trabajador (DNI {unregisteredAlert.dni})
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleOpenAddWorkerForDni(
+                        unregisteredAlert.rowId,
+                        unregisteredAlert.dni
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Agregar Trabajador (DNI {unregisteredAlert.dni})
+                  </button>
                   <button
                     type="button"
                     onClick={() => setUnregisteredAlert(null)}
@@ -1858,16 +1923,14 @@ export function App() {
                   </button>
                 )}
 
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setIsImportIngresosOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />
-                    Importar Ingresos (Pegar desde Excel)
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setIsImportIngresosOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Importar Ingresos (Pegar desde Excel)
+                </button>
 
                 <button
                   type="button"
@@ -2087,6 +2150,10 @@ export function App() {
             />
           </>
         )}
+        {/* TAB 4: USUARIOS (Solo Administrador) */}
+        {isAdmin && activeTab === 'usuarios' && (
+          <UsersPanel isAdmin={isAdmin} isConfigured={isConfigured} />
+        )}
       </main>
 
       <BarcodeLabelModal
@@ -2100,43 +2167,46 @@ export function App() {
         onClose={() => setIsA4PreviewOpen(false)}
       />
 
-      {/* Admin-only Modals */}
+      {/* Operational & Personal Modals (Admin y Operador) */}
+      <WorkersModal
+        isOpen={isWorkersOpen}
+        initialDni={workersInitialDni}
+        onClose={() => {
+          setIsWorkersOpen(false);
+          setPendingDniRowId(null);
+        }}
+        onWorkerCreated={(worker) => {
+          void handleWorkerCreated(worker);
+        }}
+      />
+
+      <ImportMaterialsModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onImported={loadAllData}
+      />
+
+      <ImportIngresosModal
+        isOpen={isImportIngresosOpen}
+        existingIngresos={ingresos}
+        onClose={() => setIsImportIngresosOpen(false)}
+        onImported={loadAllData}
+      />
+
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        userName={currentUser.nombre}
+        userEmail={currentUser.email}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
+
+      {/* Admin-only Critical Configuration & Bulk Clear Modals */}
       {isAdmin && (
         <>
           <SupabaseConfigModal
             isOpen={isConfigOpen}
             onClose={() => setIsConfigOpen(false)}
             onConfigured={() => setConfigVersion((v) => v + 1)}
-          />
-
-          <WorkersModal
-            isOpen={isWorkersOpen}
-            initialDni={workersInitialDni}
-            onClose={() => {
-              setIsWorkersOpen(false);
-              setPendingDniRowId(null);
-            }}
-            onWorkerCreated={(worker) => {
-              void handleWorkerCreated(worker);
-            }}
-          />
-
-          <ImportMaterialsModal
-            isOpen={isImportOpen}
-            onClose={() => setIsImportOpen(false)}
-            onImported={loadAllData}
-          />
-
-          <ImportIngresosModal
-            isOpen={isImportIngresosOpen}
-            existingIngresos={ingresos}
-            onClose={() => setIsImportIngresosOpen(false)}
-            onImported={loadAllData}
-          />
-
-          <UsersManagementModal
-            isOpen={isUsersOpen}
-            onClose={() => setIsUsersOpen(false)}
           />
 
           <ConfirmModal
