@@ -274,7 +274,8 @@ export function App() {
         .select(
           'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
         )
-        .order('id', { ascending: true }),
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }),
       supabase
         .from('ingresos_almacen')
         .select(
@@ -391,14 +392,6 @@ export function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [materials]);
 
-  const distinctIsometricos = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of materials) {
-      if (m.item_marl.trim()) set.add(m.item_marl.trim());
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [materials]);
-
   const filteredMaterials = useMemo(() => {
     const qCodigo = filterSalidaCodigo.trim().toLowerCase();
     const qLinea = filterLinea.trim().toLowerCase();
@@ -412,11 +405,7 @@ export function App() {
           stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo ?? '';
         if (!matchesCodigoQuery(linkedCodigo, qCodigo)) return false;
       }
-      if (
-        qLinea &&
-        !row.linea_n.toLowerCase().includes(qLinea) &&
-        !row.item_marl.toLowerCase().includes(qLinea)
-      ) {
+      if (qLinea && !row.linea_n.toLowerCase().includes(qLinea)) {
         return false;
       }
       if (qDesc && !row.descripcion.toLowerCase().includes(qDesc)) return false;
@@ -810,7 +799,6 @@ export function App() {
 
     setActionError(null);
     const fechaActual = formatFechaRetiro(new Date());
-    const cleanIsometrico = req.isometrico.trim();
     const cleanLinea = req.lineaN.trim();
     const cleanHoja = req.hoja.trim();
 
@@ -831,7 +819,7 @@ export function App() {
     const rowsToInsert = req.items.map((item) => ({
       hoja: cleanHoja,
       linea_n: cleanLinea,
-      item_marl: cleanIsometrico,
+      item_marl: '',
       diametro_size: '',
       descripcion: item.descripcion,
       categoria: item.categoria || 'DESPACHO RAPIDO',
@@ -877,14 +865,14 @@ export function App() {
       estado: (inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR') as EstadoMaterial,
     }));
 
-    setMaterials((prev) => [...prev, ...insertedRows]);
-    await loadAllData();
+    // Insertar los nuevos despachos inmediatamente al principio de la tabla (orden descendente)
+    setMaterials((prev) => [...insertedRows.slice().reverse(), ...prev]);
 
     return {
       ok: true,
       message: `Salida grabada: ${insertedRows.length} ${
         insertedRows.length === 1 ? 'ítem guardado' : 'ítems guardados'
-      } para ${req.worker.nombre} · Iso ${cleanIsometrico} · Línea ${cleanLinea} (${fechaActual}).`,
+      } para ${req.worker.nombre} · Línea ${cleanLinea} · Hoja ${cleanHoja} (${fechaActual}).`,
     };
   };
 
@@ -1415,7 +1403,6 @@ export function App() {
               masterItems={masterItems}
               materials={materials}
               distinctLineas={distinctLineas}
-              distinctIsometricos={distinctIsometricos}
               onLookupWorker={handleLookupWorkerByDni}
               onRegisterBatchDispatch={handleBatchBarcodeDispatch}
               onOpenAddWorker={(dni) => {
@@ -1454,7 +1441,7 @@ export function App() {
                   htmlFor="filter-linea"
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
-                  Isométrico / Línea N°
+                  Línea N°
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1464,7 +1451,7 @@ export function App() {
                     list="lineas-isometrico-list"
                     value={filterLinea}
                     onChange={(e) => setFilterLinea(normalizeScannerSearch(e.target.value))}
-                    placeholder="Filtrar Isométrico o Línea N°..."
+                    placeholder="Filtrar Línea N°..."
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600"
                   />
                   <datalist id="lineas-isometrico-list">

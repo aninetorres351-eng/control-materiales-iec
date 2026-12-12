@@ -40,7 +40,6 @@ export interface QuickCartItem {
 
 export interface BatchDispatchRequest {
   items: QuickCartItem[];
-  isometrico: string;
   lineaN: string;
   hoja: string;
   worker: Pick<Trabajador, 'dni' | 'nombre' | 'cargo'>;
@@ -57,7 +56,6 @@ interface QuickBarcodeDispatchBarProps {
   masterItems: MasterStockItem[];
   materials: MaterialIsometrico[];
   distinctLineas: string[];
-  distinctIsometricos: string[];
   onLookupWorker: (
     dni: string
   ) => Promise<Pick<Trabajador, 'dni' | 'nombre' | 'cargo'> | null>;
@@ -73,19 +71,17 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   masterItems,
   materials,
   distinctLineas,
-  distinctIsometricos,
   onLookupWorker,
   onRegisterBatchDispatch,
   onOpenAddWorker,
 }) => {
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const dniInputRef = useRef<HTMLInputElement | null>(null);
-  const isometricoInputRef = useRef<HTMLInputElement | null>(null);
   const lineaInputRef = useRef<HTMLInputElement | null>(null);
   const hojaInputRef = useRef<HTMLInputElement | null>(null);
   const searchBoxContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // 1. Encabezado Único del Despacho (4 campos fijos para todo el carrito)
+  // 1. Encabezado Único del Despacho (3 campos fijos para todo el carrito)
   const [dniDraft, setDniDraft] = useState('');
   const [resolvedWorker, setResolvedWorker] = useState<Pick<
     Trabajador,
@@ -93,7 +89,6 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   > | null>(null);
   const [checkingDni, setCheckingDni] = useState(false);
   const [dniNotFound, setDniNotFound] = useState<string | null>(null);
-  const [isometricoDraft, setIsometricoDraft] = useState('');
   const [lineaDraft, setLineaDraft] = useState('');
   const [hojaDraft, setHojaDraft] = useState('');
 
@@ -106,7 +101,8 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   const [cartItems, setCartItems] = useState<QuickCartItem[]>([]);
   const [qtyInputs, setQtyInputs] = useState<Record<string, string>>({});
 
-  // 4. Estado de guardado
+  // 4. Confirmación previa y estado de guardado
+  const [pendingConfirm, setPendingConfirm] = useState<BatchDispatchRequest | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -134,7 +130,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  // Categoría desde catálogo de isométricos existente si aplica
+  // Categoría desde catálogo existente si aplica
   const categoriaByDesc = useMemo(() => {
     const map = new Map<string, string>();
     for (const row of materials) {
@@ -347,18 +343,19 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     setDniDraft('');
     setResolvedWorker(null);
     setDniNotFound(null);
-    setIsometricoDraft('');
     setLineaDraft('');
     setHojaDraft('');
     setCodeDraft('');
     setDropdownOpen(false);
     setCartItems([]);
     setQtyInputs({});
+    setPendingConfirm(null);
     setFeedback(null);
     refocusBarcodeInput();
   };
 
-  const handleSubmitBatch = async () => {
+  // Paso 1: Validar formulario y abrir modal "¿Los datos son correctos?" antes de guardar
+  const handlePrepareBatchConfirm = async () => {
     setFeedback(null);
 
     if (!isConfigured) {
@@ -402,16 +399,6 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       return;
     }
 
-    const cleanIsometrico = isometricoDraft.trim();
-    if (!cleanIsometrico) {
-      setFeedback({
-        type: 'error',
-        text: 'Ingresa el código o nombre del Isométrico en el encabezado.',
-      });
-      isometricoInputRef.current?.focus();
-      return;
-    }
-
     const cleanLinea = lineaDraft.trim();
     if (!cleanLinea) {
       setFeedback({
@@ -441,17 +428,24 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       return;
     }
 
-    setSubmitting(true);
-    const result = await onRegisterBatchDispatch({
+    setPendingConfirm({
       items: cartItems,
-      isometrico: cleanIsometrico,
       lineaN: cleanLinea,
       hoja: cleanHoja,
       worker: workerForBatch,
     });
+  };
+
+  // Paso 2: Confirmación definitiva desde el modal -> Graba en Supabase y descuenta stock
+  const handleConfirmAndSaveBatch = async () => {
+    if (!pendingConfirm || submitting) return;
+
+    setSubmitting(true);
+    const result = await onRegisterBatchDispatch(pendingConfirm);
     setSubmitting(false);
 
     if (!result.ok) {
+      setPendingConfirm(null);
       setFeedback({
         type: 'error',
         text: result.message || 'No se pudo grabar la salida en Supabase.',
@@ -463,10 +457,11 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       type: 'success',
       text:
         result.message ||
-        `Salida grabada (${cartItems.length} ítems) para ${workerForBatch.nombre} · Iso ${cleanIsometrico}.`,
+        `Salida grabada (${pendingConfirm.items.length} ítems) para ${pendingConfirm.worker.nombre} · Línea ${pendingConfirm.lineaN}.`,
     });
 
-    // Limpiar carrito y encabezado para un nuevo despacho
+    // Cerrar modal y limpiar carrito + encabezado para un nuevo despacho
+    setPendingConfirm(null);
     setCartItems([]);
     setQtyInputs({});
     setCodeDraft('');
@@ -474,7 +469,6 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     setDniDraft('');
     setResolvedWorker(null);
     setDniNotFound(null);
-    setIsometricoDraft('');
     setLineaDraft('');
     setHojaDraft('');
     refocusBarcodeInput();
@@ -486,539 +480,663 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   );
 
   return (
-    <section
-      aria-label="Despacho Rápido por Código / Pistola"
-      className="bg-white/95 backdrop-blur-[1px] border border-cyan-700/30 rounded-lg overflow-visible shadow-md"
-    >
-      {/* Top Industrial Banner */}
-      <div className="bg-gradient-to-r from-[#0f2942] via-[#15395b] to-[#0f3454] text-white px-4 py-2.5 rounded-t-lg flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/40">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 rounded bg-cyan-500/20 border border-cyan-400/30">
-            <ScanBarcode className="w-4 h-4 text-cyan-300" />
+    <>
+      <section
+        aria-label="Despacho Rápido por Código / Pistola"
+        className="bg-white/95 backdrop-blur-[1px] border border-cyan-700/30 rounded-lg overflow-visible shadow-md"
+      >
+        {/* Top Industrial Banner */}
+        <div className="bg-gradient-to-r from-[#0f2942] via-[#15395b] to-[#0f3454] text-white px-4 py-2.5 rounded-t-lg flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/40">
+          <div className="flex items-center gap-2.5">
+            <div className="p-1.5 rounded bg-cyan-500/20 border border-cyan-400/30">
+              <ScanBarcode className="w-4 h-4 text-cyan-300" />
+            </div>
+            <div>
+              <h2 className="text-xs sm:text-sm font-bold tracking-wide text-white">
+                Despacho Rápido por Código / Pistola
+              </h2>
+              <p className="text-[11px] text-cyan-100/85">
+                Completa el encabezado, escanea o haz clic para llenar el carrito y graba toda la salida junta
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xs sm:text-sm font-bold tracking-wide text-white">
-              Despacho Rápido por Código / Pistola
-            </h2>
-            <p className="text-[11px] text-cyan-100/85">
-              Completa el encabezado, escanea o haz clic para llenar el carrito y graba toda la salida junta
-            </p>
-          </div>
+          {(dniDraft || lineaDraft || hojaDraft || cartItems.length > 0) && (
+            <button
+              type="button"
+              onClick={handleResetAll}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Limpiar todo
+            </button>
+          )}
         </div>
-        {(dniDraft || isometricoDraft || lineaDraft || hojaDraft || cartItems.length > 0) && (
-          <button
-            type="button"
-            onClick={handleResetAll}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Limpiar todo
-          </button>
-        )}
-      </div>
 
-      <div className="p-4 space-y-4">
-        {/* Bloque A: Encabezado Único del Despacho (4 inputs en fila) */}
-        <div className="bg-slate-50/90 border border-slate-200 rounded-md p-3.5 space-y-2.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#0f2942]">
-            Bloque A · Encabezado del Despacho (aplica a todo el carrito)
+        <div className="p-4 space-y-4">
+          {/* Bloque A: Encabezado Único del Despacho (DNI, Línea N° y N° de Hoja) */}
+          <div className="bg-slate-50/90 border border-slate-200 rounded-md p-3.5 space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#0f2942]">
+              Bloque A · Encabezado del Despacho (aplica a todo el carrito)
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-start">
+              {/* 1. DNI Trabajador + Nombre/Cargo autocompletado */}
+              <div className="sm:col-span-2 lg:col-span-6">
+                <label
+                  htmlFor="batch-dni-trabajador"
+                  className="block text-[11px] font-bold text-slate-700 mb-1"
+                >
+                  DNI Trabajador *
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch">
+                  <div className="relative sm:w-36 shrink-0">
+                    <input
+                      ref={dniInputRef}
+                      id="batch-dni-trabajador"
+                      type="text"
+                      maxLength={20}
+                      value={dniDraft}
+                      onChange={(e) => {
+                        const next = normalizeScannerSearch(e.target.value);
+                        setDniDraft(next);
+                        setFeedback(null);
+                        if (resolvedWorker && resolvedWorker.dni !== next.trim()) {
+                          setResolvedWorker(null);
+                        }
+                        setDniNotFound(null);
+                      }}
+                      onBlur={() => {
+                        if (dniDraft.trim()) {
+                          void verifyDni(dniDraft);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void verifyDni(dniDraft).then((w) => {
+                            if (w) lineaInputRef.current?.focus();
+                          });
+                        }
+                      }}
+                      placeholder="Ej. 45891234"
+                      className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                    />
+                    {checkingDni && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-700 absolute right-2 top-1/2 -translate-y-1/2" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    {resolvedWorker ? (
+                      <div className="h-9 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-950 flex items-center gap-1.5 text-xs">
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span className="font-bold truncate">{resolvedWorker.nombre}</span>
+                        <span className="text-emerald-700 font-medium truncate">
+                          · {resolvedWorker.cargo}
+                        </span>
+                      </div>
+                    ) : dniNotFound ? (
+                      <div className="min-h-[36px] px-2.5 py-1 rounded border border-amber-300 bg-amber-50 text-amber-950 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                          DNI <strong>{dniNotFound}</strong> no hallado
+                        </span>
+                        {isAdmin && onOpenAddWorker && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenAddWorker(dniNotFound)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-white bg-[#0f2942] hover:bg-[#163a5f] rounded cursor-pointer"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            Registrar
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="h-9 px-2.5 rounded border border-dashed border-slate-300 bg-white text-slate-400 flex items-center text-[11px] truncate">
+                        Nombre y Cargo al ingresar DNI...
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Línea N° */}
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="batch-linea-n"
+                  className="block text-[11px] font-bold text-slate-700 mb-1"
+                >
+                  Línea N° *
+                </label>
+                <input
+                  ref={lineaInputRef}
+                  id="batch-linea-n"
+                  type="text"
+                  list="quick-lineas-list"
+                  value={lineaDraft}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setLineaDraft(normalizeScannerSearch(e.target.value));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      hojaInputRef.current?.focus();
+                    }
+                  }}
+                  placeholder='Ej. 2"-PG-1042-A1A'
+                  className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                />
+                <datalist id="quick-lineas-list">
+                  {distinctLineas.map((linea) => (
+                    <option key={linea} value={linea} />
+                  ))}
+                </datalist>
+              </div>
+
+              {/* 3. N° de Hoja */}
+              <div className="lg:col-span-2">
+                <label
+                  htmlFor="batch-hoja"
+                  className="block text-[11px] font-bold text-slate-700 mb-1"
+                >
+                  N° de Hoja *
+                </label>
+                <input
+                  ref={hojaInputRef}
+                  id="batch-hoja"
+                  type="text"
+                  maxLength={20}
+                  value={hojaDraft}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setHojaDraft(normalizeScannerSearch(e.target.value));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      refocusBarcodeInput();
+                    }
+                  }}
+                  placeholder="Ej. 1 / 01"
+                  className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-start">
-            {/* 1. DNI Trabajador + Nombre/Cargo autocompletado */}
-            <div className="sm:col-span-2 lg:col-span-5">
+          {/* Bloque B: Lector + Carrito Temporal */}
+          <div className="space-y-3">
+            <div ref={searchBoxContainerRef} className="relative">
               <label
-                htmlFor="batch-dni-trabajador"
-                className="block text-[11px] font-bold text-slate-700 mb-1"
+                htmlFor="quick-barcode-code"
+                className="block text-[11px] font-bold uppercase tracking-wider text-[#0f2942] mb-1"
               >
-                DNI Trabajador *
+                Bloque B · Lector de Código de Barras / Producto (Pistola o Clic Manual)
               </label>
-              <div className="flex flex-col sm:flex-row gap-2 items-stretch">
-                <div className="relative sm:w-36 shrink-0">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <ScanBarcode className="w-4 h-4 text-cyan-700 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
-                    ref={dniInputRef}
-                    id="batch-dni-trabajador"
+                    ref={codeInputRef}
+                    id="quick-barcode-code"
                     type="text"
-                    maxLength={20}
-                    value={dniDraft}
+                    autoFocus
+                    autoComplete="off"
+                    value={codeDraft}
+                    onFocus={() => setDropdownOpen(true)}
+                    onClick={() => setDropdownOpen(true)}
                     onChange={(e) => {
-                      const next = normalizeScannerSearch(e.target.value);
-                      setDniDraft(next);
-                      setFeedback(null);
-                      if (resolvedWorker && resolvedWorker.dni !== next.trim()) {
-                        setResolvedWorker(null);
-                      }
-                      setDniNotFound(null);
-                    }}
-                    onBlur={() => {
-                      if (dniDraft.trim()) {
-                        void verifyDni(dniDraft);
-                      }
+                      setCodeDraft(normalizeScannerSearch(e.target.value));
+                      setDropdownOpen(true);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'ArrowDown') {
                         e.preventDefault();
-                        void verifyDni(dniDraft).then((w) => {
-                          if (w) isometricoInputRef.current?.focus();
-                        });
+                        setDropdownOpen(true);
+                        setHighlightedIdx((prev) =>
+                          suggestions.length === 0 ? 0 : (prev + 1) % suggestions.length
+                        );
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setDropdownOpen(true);
+                        setHighlightedIdx((prev) =>
+                          suggestions.length === 0
+                            ? 0
+                            : (prev - 1 + suggestions.length) % suggestions.length
+                        );
+                      } else if (e.key === 'Escape') {
+                        setDropdownOpen(false);
+                      } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleScanOrEnter(codeDraft);
                       }
                     }}
-                    placeholder="Ej. 45891234"
-                    className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                    placeholder="Pistolear código (MAT00001) o escribir nombre para hacer clic..."
+                    className="w-full h-10 pl-9 pr-9 text-xs sm:text-sm font-mono-tabular font-bold border-2 border-cyan-700/50 rounded-md focus:outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/25 bg-cyan-50/35 text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500"
                   />
-                  {checkingDni && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-700 absolute right-2 top-1/2 -translate-y-1/2" />
+                  <button
+                    type="button"
+                    aria-label="Desplegar productos del Master General"
+                    onClick={() => {
+                      setDropdownOpen((prev) => !prev);
+                      refocusBarcodeInput();
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#0f2942] cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-150 ${
+                        dropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {/* Interactive Dropdown for Manual Click Selection */}
+                  {dropdownOpen && isConfigured && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-300 rounded-md shadow-xl max-h-64 overflow-y-auto">
+                      {suggestions.length === 0 ? (
+                        <div className="px-3.5 py-3 text-xs text-slate-500">
+                          {masterItems.length === 0
+                            ? 'Aún no hay productos en Master General (Stock).'
+                            : `Sin coincidencias en Master General para "${codeDraft}".`}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600 flex justify-between">
+                            <span>Master General · Haz clic para agregar al carrito</span>
+                            <span>{suggestions.length} mostrados</span>
+                          </div>
+                          {suggestions.map((item, idx) => {
+                            const alreadyInCart = inCartQtyByKey.get(item.normalizedDesc) ?? 0;
+                            const remainingAfterCart = roundQty(
+                              item.stockActual - alreadyInCart
+                            );
+                            const isActive = idx === highlightedIdx;
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  addMasterItemToCart(item);
+                                }}
+                                onMouseEnter={() => setHighlightedIdx(idx)}
+                                className={`w-full px-3 py-2 text-left border-b border-slate-100 last:border-b-0 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                                  isActive ? 'bg-cyan-50' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                                  <span className="font-mono-tabular font-bold text-xs text-[#0f2942] bg-sky-100 px-2 py-0.5 rounded shrink-0">
+                                    {item.codigo || 'S/C'}
+                                  </span>
+                                  <span className="text-xs font-medium text-slate-900 truncate">
+                                    {item.descripcion}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-mono-tabular">
+                                  <span className="text-slate-500 uppercase">
+                                    {item.und || 'UND'}
+                                  </span>
+                                  <span
+                                    className={`font-bold ${
+                                      remainingAfterCart <= 0
+                                        ? 'text-red-700'
+                                        : 'text-emerald-800'
+                                    }`}
+                                  >
+                                    Stock: {formatQuantity(remainingAfterCart)}
+                                  </span>
+                                  <Plus className="w-3.5 h-3.5 text-cyan-700" />
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div className="flex-1 min-w-0">
-                  {resolvedWorker ? (
-                    <div className="h-9 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-950 flex items-center gap-1.5 text-xs">
-                      <UserCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                      <span className="font-bold truncate">{resolvedWorker.nombre}</span>
-                      <span className="text-emerald-700 font-medium truncate">
-                        · {resolvedWorker.cargo}
-                      </span>
-                    </div>
-                  ) : dniNotFound ? (
-                    <div className="min-h-[36px] px-2.5 py-1 rounded border border-amber-300 bg-amber-50 text-amber-950 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="inline-flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                        DNI <strong>{dniNotFound}</strong> no hallado
-                      </span>
-                      {isAdmin && onOpenAddWorker && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenAddWorker(dniNotFound)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-white bg-[#0f2942] hover:bg-[#163a5f] rounded cursor-pointer"
-                        >
-                          <UserPlus className="w-3 h-3" />
-                          Registrar
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="h-9 px-2.5 rounded border border-dashed border-slate-300 bg-white text-slate-400 flex items-center text-[11px] truncate">
-                      Nombre y Cargo al ingresar DNI...
-                    </div>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleScanOrEnter(codeDraft)}
+                  disabled={!codeDraft.trim() || !isConfigured}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 h-10 text-xs font-bold text-white bg-cyan-700 hover:bg-cyan-600 disabled:opacity-45 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Agregar al Carrito
+                </button>
               </div>
             </div>
 
-            {/* 2. Isométrico */}
-            <div className="lg:col-span-3">
-              <label
-                htmlFor="batch-isometrico"
-                className="block text-[11px] font-bold text-slate-700 mb-1"
+            {/* Inline Feedback */}
+            {feedback && (
+              <div
+                role="status"
+                className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    : 'bg-red-50 border-red-300 text-red-900'
+                }`}
               >
-                Isométrico *
-              </label>
-              <input
-                ref={isometricoInputRef}
-                id="batch-isometrico"
-                type="text"
-                list="quick-isometricos-list"
-                value={isometricoDraft}
-                onChange={(e) => {
-                  setFeedback(null);
-                  setIsometricoDraft(normalizeScannerSearch(e.target.value));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    lineaInputRef.current?.focus();
-                  }
-                }}
-                placeholder="Ej. ISO-PG-1042"
-                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
-              />
-              <datalist id="quick-isometricos-list">
-                {distinctIsometricos.map((iso) => (
-                  <option key={iso} value={iso} />
-                ))}
-              </datalist>
-            </div>
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
 
-            {/* 3. Línea N° */}
-            <div className="lg:col-span-2">
-              <label
-                htmlFor="batch-linea-n"
-                className="block text-[11px] font-bold text-slate-700 mb-1"
-              >
-                Línea N° *
-              </label>
-              <input
-                ref={lineaInputRef}
-                id="batch-linea-n"
-                type="text"
-                list="quick-lineas-list"
-                value={lineaDraft}
-                onChange={(e) => {
-                  setFeedback(null);
-                  setLineaDraft(normalizeScannerSearch(e.target.value));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    hojaInputRef.current?.focus();
-                  }
-                }}
-                placeholder='Ej. 2"-PG-1042-A1A'
-                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
-              />
-              <datalist id="quick-lineas-list">
-                {distinctLineas.map((linea) => (
-                  <option key={linea} value={linea} />
-                ))}
-              </datalist>
-            </div>
-
-            {/* 4. N° de Hoja */}
-            <div className="lg:col-span-2">
-              <label
-                htmlFor="batch-hoja"
-                className="block text-[11px] font-bold text-slate-700 mb-1"
-              >
-                N° de Hoja *
-              </label>
-              <input
-                ref={hojaInputRef}
-                id="batch-hoja"
-                type="text"
-                maxLength={20}
-                value={hojaDraft}
-                onChange={(e) => {
-                  setFeedback(null);
-                  setHojaDraft(normalizeScannerSearch(e.target.value));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    refocusBarcodeInput();
-                  }
-                }}
-                placeholder="Ej. 1 / 01"
-                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Bloque B: Lector + Carrito Temporal */}
-        <div className="space-y-3">
-          <div ref={searchBoxContainerRef} className="relative">
-            <label
-              htmlFor="quick-barcode-code"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#0f2942] mb-1"
-            >
-              Bloque B · Lector de Código de Barras / Producto (Pistola o Clic Manual)
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <ScanBarcode className="w-4 h-4 text-cyan-700 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={codeInputRef}
-                  id="quick-barcode-code"
-                  type="text"
-                  autoFocus
-                  autoComplete="off"
-                  value={codeDraft}
-                  onFocus={() => setDropdownOpen(true)}
-                  onClick={() => setDropdownOpen(true)}
-                  onChange={(e) => {
-                    setCodeDraft(normalizeScannerSearch(e.target.value));
-                    setDropdownOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setDropdownOpen(true);
-                      setHighlightedIdx((prev) =>
-                        suggestions.length === 0 ? 0 : (prev + 1) % suggestions.length
-                      );
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setDropdownOpen(true);
-                      setHighlightedIdx((prev) =>
-                        suggestions.length === 0
-                          ? 0
-                          : (prev - 1 + suggestions.length) % suggestions.length
-                      );
-                    } else if (e.key === 'Escape') {
-                      setDropdownOpen(false);
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleScanOrEnter(codeDraft);
-                    }
-                  }}
-                  placeholder="Pistolear código (MAT00001) o escribir nombre para hacer clic..."
-                  className="w-full h-10 pl-9 pr-9 text-xs sm:text-sm font-mono-tabular font-bold border-2 border-cyan-700/50 rounded-md focus:outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/25 bg-cyan-50/35 text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500"
-                />
-                <button
-                  type="button"
-                  aria-label="Desplegar productos del Master General"
-                  onClick={() => {
-                    setDropdownOpen((prev) => !prev);
-                    refocusBarcodeInput();
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#0f2942] cursor-pointer"
-                >
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform duration-150 ${
-                      dropdownOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {/* Interactive Dropdown for Manual Click Selection */}
-                {dropdownOpen && isConfigured && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-300 rounded-md shadow-xl max-h-64 overflow-y-auto">
-                    {suggestions.length === 0 ? (
-                      <div className="px-3.5 py-3 text-xs text-slate-500">
-                        {masterItems.length === 0
-                          ? 'Aún no hay productos en Master General (Stock).'
-                          : `Sin coincidencias en Master General para "${codeDraft}".`}
-                      </div>
-                    ) : (
-                      <>
-                        <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600 flex justify-between">
-                          <span>Master General · Haz clic para agregar al carrito</span>
-                          <span>{suggestions.length} mostrados</span>
-                        </div>
-                        {suggestions.map((item, idx) => {
-                          const alreadyInCart = inCartQtyByKey.get(item.normalizedDesc) ?? 0;
-                          const remainingAfterCart = roundQty(
-                            item.stockActual - alreadyInCart
-                          );
-                          const isActive = idx === highlightedIdx;
-                          return (
-                            <button
-                              key={item.key}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                addMasterItemToCart(item);
-                              }}
-                              onMouseEnter={() => setHighlightedIdx(idx)}
-                              className={`w-full px-3 py-2 text-left border-b border-slate-100 last:border-b-0 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                                isActive ? 'bg-cyan-50' : 'hover:bg-slate-50'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1 flex items-center gap-2.5">
-                                <span className="font-mono-tabular font-bold text-xs text-[#0f2942] bg-sky-100 px-2 py-0.5 rounded shrink-0">
-                                  {item.codigo || 'S/C'}
-                                </span>
-                                <span className="text-xs font-medium text-slate-900 truncate">
-                                  {item.descripcion}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-mono-tabular">
-                                <span className="text-slate-500 uppercase">
-                                  {item.und || 'UND'}
-                                </span>
-                                <span
-                                  className={`font-bold ${
-                                    remainingAfterCart <= 0
-                                      ? 'text-red-700'
-                                      : 'text-emerald-800'
-                                  }`}
-                                >
-                                  Stock: {formatQuantity(remainingAfterCart)}
-                                </span>
-                                <Plus className="w-3.5 h-3.5 text-cyan-700" />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </>
-                    )}
-                  </div>
+            {/* Tabla Siempre Visible "Carrito de Salida" */}
+            <div className="border border-slate-300 rounded-md overflow-hidden shadow-xs bg-white">
+              <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShoppingCart className="w-4 h-4 text-[#0f2942]" />
+                  <span className="text-xs font-bold text-[#0f2942]">
+                    Carrito de Salida
+                  </span>
+                  <span className="text-xs text-slate-600 font-mono-tabular">
+                    ({cartItems.length} {cartItems.length === 1 ? 'ítem' : 'ítems'} ·{' '}
+                    {formatQuantity(totalUnits)} unidades)
+                  </span>
+                </div>
+                {cartItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCartItems([]);
+                      setQtyInputs({});
+                      refocusBarcodeInput();
+                    }}
+                    className="text-[11px] font-semibold text-red-700 hover:text-red-900 hover:underline cursor-pointer"
+                  >
+                    Vaciar carrito
+                  </button>
                 )}
               </div>
 
+              <div className="overflow-x-auto max-h-64">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-[#0f2942] text-white sticky top-0 z-10">
+                    <tr>
+                      <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap w-32">
+                        Código
+                      </th>
+                      <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold">
+                        Descripción
+                      </th>
+                      <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-20">
+                        Unidad
+                      </th>
+                      <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-right whitespace-nowrap w-36">
+                        Cantidad
+                      </th>
+                      <th className="px-2 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-16">
+                        Eliminar
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cartItems.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="px-4 py-6 text-center text-xs text-slate-500 bg-white"
+                        >
+                          El Carrito de Salida está vacío. Escanea un código con la pistola o
+                          selecciona un producto arriba para agregarlo sin grabar aún en Supabase.
+                        </td>
+                      </tr>
+                    ) : (
+                      cartItems.map((item) => {
+                        const exceedsStock = item.cantidad > item.stockDisponible;
+                        return (
+                          <tr
+                            key={item.key}
+                            className="border-b border-slate-200 last:border-b-0 bg-white hover:bg-cyan-50/60 transition-colors duration-150"
+                          >
+                            <td className="border-r border-slate-200 px-2.5 py-1.5 font-mono-tabular font-bold text-[#0f2942] whitespace-nowrap">
+                              {item.codigo}
+                            </td>
+                            <td className="border-r border-slate-200 px-2.5 py-1.5 text-slate-900">
+                              <div className="font-medium leading-snug">{item.descripcion}</div>
+                              <div className="text-[10px] text-slate-500 font-mono-tabular mt-0.5">
+                                Cat: {item.categoria} · Stock disp.:{' '}
+                                <span
+                                  className={
+                                    exceedsStock
+                                      ? 'text-red-700 font-bold'
+                                      : 'text-emerald-800 font-semibold'
+                                  }
+                                >
+                                  {formatQuantity(item.stockDisponible)}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="border-r border-slate-200 px-2.5 py-1.5 text-center font-mono-tabular uppercase font-semibold text-slate-700 whitespace-nowrap">
+                              {item.unidad}
+                            </td>
+                            <td className="border-r border-slate-200 p-1">
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.001"
+                                aria-label={`Cantidad a retirar de ${item.codigo}`}
+                                value={qtyInputs[item.key] ?? formatQuantity(item.cantidad)}
+                                onChange={(e) => handleChangeItemQty(item.key, e.target.value)}
+                                onBlur={() => handleBlurItemQty(item.key)}
+                                className={`w-full h-7 px-2 text-right font-mono-tabular text-xs font-bold rounded border focus:outline-none focus:ring-2 ${
+                                  exceedsStock
+                                    ? 'border-red-500 bg-red-50 text-red-900 focus:ring-red-500'
+                                    : 'border-slate-300 bg-white text-slate-950 focus:ring-cyan-600'
+                                }`}
+                              />
+                            </td>
+                            <td className="px-2 py-1 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCartItem(item.key)}
+                                title="Eliminar ítem del carrito"
+                                aria-label={`Eliminar ${item.codigo} del carrito`}
+                                className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Botón Único de Guardado */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-slate-600">
+                Al grabar se guardan todos los ítems en Supabase con fecha/hora exacta y se
+                descuenta el stock en <strong className="text-[#0f2942]">MASTER GENERAL</strong>.
+              </p>
+
               <button
                 type="button"
-                onClick={() => handleScanOrEnter(codeDraft)}
-                disabled={!codeDraft.trim() || !isConfigured}
-                className="inline-flex items-center justify-center gap-1.5 px-4 h-10 text-xs font-bold text-white bg-cyan-700 hover:bg-cyan-600 disabled:opacity-45 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={submitting || !isConfigured || cartItems.length === 0}
+                onClick={() => {
+                  void handlePrepareBatchConfirm();
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 rounded-md shadow-sm transition-all duration-150 whitespace-nowrap cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-                Agregar al Carrito
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <PackageCheck className="w-4 h-4" />
+                )}
+                Grabar Salida Completa ({cartItems.length}{' '}
+                {cartItems.length === 1 ? 'ítem' : 'ítems'})
               </button>
             </div>
           </div>
+        </div>
+      </section>
 
-          {/* Inline Feedback */}
-          {feedback && (
-            <div
-              role="status"
-              className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                  : 'bg-red-50 border-red-300 text-red-900'
-              }`}
-            >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
-              )}
-              <span>{feedback.text}</span>
-            </div>
-          )}
-
-          {/* Tabla Siempre Visible "Carrito de Salida" */}
-          <div className="border border-slate-300 rounded-md overflow-hidden shadow-xs bg-white">
-            <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShoppingCart className="w-4 h-4 text-[#0f2942]" />
-                <span className="text-xs font-bold text-[#0f2942]">
-                  Carrito de Salida
-                </span>
-                <span className="text-xs text-slate-600 font-mono-tabular">
-                  ({cartItems.length} {cartItems.length === 1 ? 'ítem' : 'ítems'} ·{' '}
-                  {formatQuantity(totalUnits)} unidades)
-                </span>
+      {/* Modal de Confirmación antes de Grabar ("¿Los datos son correctos?") */}
+      {pendingConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-batch-dispatch-title"
+        >
+          <div className="bg-white rounded-lg shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-[#0f2942] via-[#15395b] to-[#0f3454] text-white px-5 py-3.5 flex items-center gap-2.5 border-b border-cyan-500/40">
+              <div className="p-1.5 rounded bg-cyan-500/20 border border-cyan-400/30">
+                <PackageCheck className="w-4 h-4 text-cyan-300" />
               </div>
-              {cartItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCartItems([]);
-                    setQtyInputs({});
-                    refocusBarcodeInput();
-                  }}
-                  className="text-[11px] font-semibold text-red-700 hover:text-red-900 hover:underline cursor-pointer"
+              <div>
+                <h3
+                  id="confirm-batch-dispatch-title"
+                  className="text-sm sm:text-base font-bold tracking-tight"
                 >
-                  Vaciar carrito
-                </button>
-              )}
+                  ¿Los datos son correctos?
+                </h3>
+                <p className="text-[11px] text-cyan-100/85">
+                  Revisa los datos del despacho antes de grabar en Supabase y descontar stock.
+                </p>
+              </div>
             </div>
 
-            <div className="overflow-x-auto max-h-64">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="bg-[#0f2942] text-white sticky top-0 z-10">
-                  <tr>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap w-32">
-                      Código
-                    </th>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold">
-                      Descripción
-                    </th>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-20">
-                      Unidad
-                    </th>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-right whitespace-nowrap w-36">
-                      Cantidad
-                    </th>
-                    <th className="px-2 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-16">
-                      Eliminar
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cartItems.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="px-4 py-6 text-center text-xs text-slate-500 bg-white"
-                      >
-                        El Carrito de Salida está vacío. Escanea un código con la pistola o
-                        selecciona un producto arriba para agregarlo sin grabar aún en Supabase.
-                      </td>
-                    </tr>
-                  ) : (
-                    cartItems.map((item) => {
-                      const exceedsStock = item.cantidad > item.stockDisponible;
-                      return (
+            <div className="p-5 space-y-4">
+              {/* Resumen Trabajador y Ubicación */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Trabajador que Retira
+                  </div>
+                  <div className="text-xs font-bold text-[#0f2942]">
+                    {pendingConfirm.worker.nombre}
+                  </div>
+                  <div className="text-xs text-slate-700">
+                    Cargo: <span className="font-semibold">{pendingConfirm.worker.cargo}</span>
+                  </div>
+                  <div className="text-xs text-slate-700 font-mono-tabular">
+                    DNI: <span className="font-bold">{pendingConfirm.worker.dni}</span>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Ubicación de Destino
+                  </div>
+                  <div className="text-xs text-slate-700">
+                    Línea N°:{' '}
+                    <span className="font-mono-tabular font-bold text-[#0f2942]">
+                      {pendingConfirm.lineaN}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-700">
+                    N° de Hoja:{' '}
+                    <span className="font-mono-tabular font-bold text-[#0f2942]">
+                      {pendingConfirm.hoja}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 pt-0.5 font-mono-tabular">
+                    Total:{' '}
+                    <strong className="text-slate-900">
+                      {pendingConfirm.items.length}
+                    </strong>{' '}
+                    {pendingConfirm.items.length === 1 ? 'ítem' : 'ítems'} ·{' '}
+                    <strong className="text-slate-900">
+                      {formatQuantity(
+                        pendingConfirm.items.reduce(
+                          (acc, it) => roundQty(acc + it.cantidad),
+                          0
+                        )
+                      )}
+                    </strong>{' '}
+                    unid.
+                  </div>
+                </div>
+              </div>
+
+              {/* Resumen Compacto de Materiales */}
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#0f2942] mb-1.5">
+                  Resumen de Materiales ({pendingConfirm.items.length})
+                </div>
+                <div className="border border-slate-200 rounded-md overflow-hidden max-h-60 overflow-y-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="bg-[#0f2942] text-white sticky top-0">
+                      <tr>
+                        <th className="border-r border-[#1e4368] px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap w-28">
+                          Código
+                        </th>
+                        <th className="border-r border-[#1e4368] px-2.5 py-1.5 text-[11px] font-semibold">
+                          Descripción
+                        </th>
+                        <th className="px-2.5 py-1.5 text-[11px] font-semibold text-right whitespace-nowrap w-28">
+                          Cantidad
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendingConfirm.items.map((item) => (
                         <tr
                           key={item.key}
-                          className="border-b border-slate-200 last:border-b-0 bg-white hover:bg-cyan-50/60 transition-colors duration-150"
+                          className="border-b border-slate-200 last:border-b-0 odd:bg-white even:bg-slate-50/60"
                         >
                           <td className="border-r border-slate-200 px-2.5 py-1.5 font-mono-tabular font-bold text-[#0f2942] whitespace-nowrap">
                             {item.codigo}
                           </td>
                           <td className="border-r border-slate-200 px-2.5 py-1.5 text-slate-900">
-                            <div className="font-medium leading-snug">{item.descripcion}</div>
-                            <div className="text-[10px] text-slate-500 font-mono-tabular mt-0.5">
-                              Cat: {item.categoria} · Stock disp.:{' '}
-                              <span
-                                className={
-                                  exceedsStock
-                                    ? 'text-red-700 font-bold'
-                                    : 'text-emerald-800 font-semibold'
-                                }
-                              >
-                                {formatQuantity(item.stockDisponible)}
-                              </span>
-                            </div>
+                            {item.descripcion}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1.5 text-center font-mono-tabular uppercase font-semibold text-slate-700 whitespace-nowrap">
-                            {item.unidad}
-                          </td>
-                          <td className="border-r border-slate-200 p-1">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.001"
-                              aria-label={`Cantidad a retirar de ${item.codigo}`}
-                              value={qtyInputs[item.key] ?? formatQuantity(item.cantidad)}
-                              onChange={(e) => handleChangeItemQty(item.key, e.target.value)}
-                              onBlur={() => handleBlurItemQty(item.key)}
-                              className={`w-full h-7 px-2 text-right font-mono-tabular text-xs font-bold rounded border focus:outline-none focus:ring-2 ${
-                                exceedsStock
-                                  ? 'border-red-500 bg-red-50 text-red-900 focus:ring-red-500'
-                                  : 'border-slate-300 bg-white text-slate-950 focus:ring-cyan-600'
-                              }`}
-                            />
-                          </td>
-                          <td className="px-2 py-1 text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCartItem(item.key)}
-                              title="Eliminar ítem del carrito"
-                              aria-label={`Eliminar ${item.codigo} del carrito`}
-                              className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                          <td className="px-2.5 py-1.5 text-right font-mono-tabular font-bold text-emerald-900 whitespace-nowrap">
+                            {formatQuantity(item.cantidad)}{' '}
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
+                              {item.unidad}
+                            </span>
                           </td>
                         </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setPendingConfirm(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                Cancelar / Revisar
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  void handleConfirmAndSaveBatch();
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 rounded-md shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                Sí, Confirmar y Grabar
+              </button>
             </div>
           </div>
-
-          {/* Botón Único de Guardado */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] text-slate-600">
-              Al grabar se guardan todos los ítems en Supabase con fecha/hora exacta y se
-              descuenta el stock en <strong className="text-[#0f2942]">MASTER GENERAL</strong>.
-            </p>
-
-            <button
-              type="button"
-              disabled={submitting || !isConfigured || cartItems.length === 0}
-              onClick={() => {
-                void handleSubmitBatch();
-              }}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 rounded-md shadow-sm transition-all duration-150 whitespace-nowrap cursor-pointer"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <PackageCheck className="w-4 h-4" />
-              )}
-              Grabar Salida Completa ({cartItems.length}{' '}
-              {cartItems.length === 1 ? 'ítem' : 'ítems'})
-            </button>
-          </div>
         </div>
-      </div>
-    </section>
+      )}
+    </>
   );
 };

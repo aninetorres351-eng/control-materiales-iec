@@ -175,7 +175,6 @@ export function exportWorkbookToXlsx(params: {
 
   const salidasHeaders = [
     'Hoja',
-    'Isométrico',
     'Línea N°',
     'Código',
     'Descripción',
@@ -192,7 +191,6 @@ export function exportWorkbookToXlsx(params: {
     salidasHeaders,
     ...salidas.map((row) => [
       row.hoja,
-      row.item_marl,
       row.linea_n,
       codeByDesc.get(row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '',
       row.descripcion,
@@ -209,7 +207,6 @@ export function exportWorkbookToXlsx(params: {
   const wsSalidas = XLSX.utils.aoa_to_sheet(salidasData);
   wsSalidas['!cols'] = [
     { wch: 10 },
-    { wch: 20 },
     { wch: 20 },
     { wch: 14 },
     { wch: 48 },

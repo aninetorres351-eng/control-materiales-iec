@@ -157,15 +157,7 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
         {row.hoja || <span className="text-slate-400">—</span>}
       </td>
 
-      {/* 2. Isométrico (almacenado en item_marl) */}
-      <td
-        className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular font-semibold text-[#0f2942] whitespace-nowrap"
-        title={row.item_marl || ''}
-      >
-        {row.item_marl || <span className="text-slate-400 font-normal">—</span>}
-      </td>
-
-      {/* 3. Línea N° */}
+      {/* 2. Línea N° */}
       <td
         className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular font-medium whitespace-nowrap"
         title={row.linea_n}
@@ -376,7 +368,6 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
 }) => {
   const columns = [
     { label: 'Hoja', align: 'text-center', width: 'w-14' },
-    { label: 'Isométrico', align: 'text-left', width: 'w-24' },
     { label: 'Línea N°', align: 'text-left', width: 'w-28' },
     { label: 'Código', align: 'text-left', width: 'w-24' },
     { label: 'Descripción', align: 'text-left', width: 'min-w-[180px]' },
