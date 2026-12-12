@@ -4,6 +4,16 @@ import './index.css';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
+    let reloading = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloading) {
+        reloading = true;
+        window.location.reload();
+      }
+    });
+
     navigator.serviceWorker
       .register('/service-worker.js', { updateViaCache: 'none' })
       .then((reg) => {

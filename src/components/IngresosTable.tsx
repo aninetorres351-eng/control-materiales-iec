@@ -258,13 +258,13 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
         </div>
       )}
 
-      <div className="bg-white border border-slate-300 rounded-md overflow-hidden">
+      <div className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
         <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-330px)] min-h-[340px]">
           <table className="w-full border-collapse text-left">
-            <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
+            <thead className="sticky top-0 z-10 bg-[#0f2942] text-white shadow-xs">
               <tr>
                 {isAdmin && selectionMode && (
-                  <th className="border-r border-[#2d4f7c] px-2 py-2.5 text-center w-10">
+                  <th className="border-r border-[#1e4368] px-2 py-2.5 text-center w-10">
                     <input
                       type="checkbox"
                       aria-label="Seleccionar todos los ingresos visibles"
@@ -277,22 +277,22 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                     />
                   </th>
                 )}
-                <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
                   CODIGO
                 </th>
-                <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Descripción
                 </th>
-                <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
                   Und
                 </th>
-                <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-28">
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-28">
                   Cant.
                 </th>
-                <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
                   Fecha de Ingreso
                 </th>
-                <th className="border-r border-[#2d4f7c] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
+                <th className="border-r border-[#1e4368] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
                   Documento / Guía
                 </th>
                 {isAdmin && (
@@ -366,10 +366,10 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                   return (
                     <tr
                       key={row.id}
-                      className={`border-b border-slate-300 text-[12px] text-slate-900 transition-colors ${
+                      className={`border-b border-slate-200 text-[12px] text-slate-900 transition-colors duration-150 ${
                         isChecked
                           ? 'bg-red-50/90 hover:bg-red-100/70'
-                          : 'odd:bg-white even:bg-slate-50/70 hover:bg-slate-100/70'
+                          : 'odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
                       }`}
                     >
                       {isAdmin && selectionMode && (

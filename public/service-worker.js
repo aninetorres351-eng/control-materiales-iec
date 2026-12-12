@@ -1,7 +1,5 @@
-const CACHE_NAME = 'iec-malvinas-pwa-v5';
+const CACHE_NAME = 'iec-malvinas-pwa-v8';
 const CORE_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/icon-512.png',
   '/icon-192.png',
@@ -37,7 +35,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.searchParams.has('code') || url.searchParams.has('access_token')) return;
 
-  // Skip Vite dev module endpoints so preview remains fresh
+  // Never intercept Vite dev module endpoints so preview is always 100% live
   if (
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/src/') ||
@@ -46,10 +44,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first with offline fallback to cached shell
+  // Navigation requests: always bypass HTTP cache so latest UI loads immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-store' }))
         .then((response) => {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));

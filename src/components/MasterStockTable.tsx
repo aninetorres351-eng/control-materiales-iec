@@ -28,12 +28,12 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
     items.length > 0 && items.every((item) => selectedKeys.includes(item.key));
 
   return (
-    <div className="bg-white border border-slate-300 rounded-md overflow-hidden">
+    <div className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
       <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-340px)] min-h-[340px]">
         <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
+          <thead className="sticky top-0 z-10 bg-[#0f2942] text-white shadow-xs">
             <tr>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-center w-10">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-center w-10">
                 <input
                   type="checkbox"
                   aria-label="Seleccionar todos los materiales visibles para A4"
@@ -42,25 +42,25 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                   className="rounded border-slate-300 cursor-pointer"
                 />
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
                 CODIGO
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                 Descripción
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
                 Und
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
                 TOTAL INGRESADO
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
                 TOTAL SALIDAS
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
                 STOCK ACTUAL
               </th>
-              <th className="border-r border-[#2d4f7c] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
                 ESTADO DE STOCK
               </th>
               <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
@@ -133,10 +133,10 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                 return (
                   <tr
                     key={item.key}
-                    className={`border-b border-slate-300 text-[12px] text-slate-900 transition-colors ${
+                    className={`border-b border-slate-200 text-[12px] text-slate-900 transition-colors duration-150 ${
                       isSelected
-                        ? 'bg-sky-50/90 hover:bg-sky-100/70'
-                        : 'odd:bg-white even:bg-slate-50/70 hover:bg-slate-100/70'
+                        ? 'bg-cyan-50 hover:bg-cyan-100/70'
+                        : 'odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
                     }`}
                   >
                     <td className="border-r border-slate-300 px-2.5 py-2 text-center">

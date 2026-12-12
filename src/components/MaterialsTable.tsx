@@ -13,7 +13,6 @@ import type {
   MaterialIsometrico,
 } from '../types/database';
 import {
-  computeRestaSalir,
   formatQuantity,
   normalizeScannerSearch,
   parseNumericInput,
@@ -101,9 +100,6 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   };
 
   const liveCantRet = cantDraft.trim() === '' ? 0 : parseNumericInput(cantDraft);
-  const restaSalir = computeRestaSalir(row.cantidad_soli, liveCantRet);
-  const highlightResta = restaSalir > 0;
-
   const previousCounted = row.estado === 'RETIRADO' || row.cant_ret > 0 ? row.cant_ret : 0;
   const liveCounted = row.estado === 'RETIRADO' || liveCantRet > 0 ? liveCantRet : 0;
   const projectedStock = masterStock
@@ -115,7 +111,10 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
     projectedStock !== null &&
     projectedStock < 0;
 
-  const rowBgClass = row.estado === 'RETIRADO' ? 'bg-sky-100' : 'bg-green-100';
+  const rowBgClass =
+    row.estado === 'RETIRADO'
+      ? 'bg-sky-50/95 hover:bg-sky-100/80'
+      : 'bg-emerald-50/85 hover:bg-emerald-100/75';
 
   const commitCantRet = async () => {
     const parsed = parseNumericInput(cantDraft);
@@ -136,11 +135,11 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
   return (
     <tr
       className={`${
-        isChecked ? 'bg-red-50' : rowBgClass
-      } border-b border-slate-300 text-[12px] text-slate-900 transition-colors duration-150 hover:brightness-[0.98]`}
+        isChecked ? 'bg-red-50 hover:bg-red-100/70' : rowBgClass
+      } border-b border-slate-200 text-[12px] text-slate-900 transition-colors duration-150`}
     >
       {isAdmin && selectionMode && (
-        <td className="border-r border-slate-300 px-2 py-1.5 text-center w-10">
+        <td className="border-r border-slate-200 px-2 py-1.5 text-center w-9">
           <input
             type="checkbox"
             aria-label={`Seleccionar fila ${row.id}`}
@@ -152,24 +151,30 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
           />
         </td>
       )}
+
       {/* 1. Hoja */}
-      <td className="border-r border-slate-300 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
-        {row.hoja}
+      <td className="border-r border-slate-200 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
+        {row.hoja || <span className="text-slate-400">—</span>}
       </td>
-      {/* 2. Linea N */}
-      <td className="border-r border-slate-300 px-2 py-1.5 font-mono-tabular font-medium whitespace-nowrap">
-        {row.linea_n}
+
+      {/* 2. Isométrico (almacenado en item_marl) */}
+      <td
+        className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular font-semibold text-[#0f2942] whitespace-nowrap"
+        title={row.item_marl || ''}
+      >
+        {row.item_marl || <span className="text-slate-400 font-normal">—</span>}
       </td>
-      {/* 3. Item (Marl) */}
-      <td className="border-r border-slate-300 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
-        {row.item_marl}
+
+      {/* 3. Línea N° */}
+      <td
+        className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular font-medium whitespace-nowrap"
+        title={row.linea_n}
+      >
+        {row.linea_n || <span className="text-slate-400">—</span>}
       </td>
-      {/* 4. Diametro (Size) */}
-      <td className="border-r border-slate-300 px-2 py-1.5 text-center font-mono-tabular whitespace-nowrap">
-        {row.diametro_size}
-      </td>
-      {/* CODIGO (Master General) */}
-      <td className="border-r border-slate-300 p-0.5 w-[112px]">
+
+      {/* 4. Código */}
+      <td className="border-r border-slate-200 p-1 w-24">
         <input
           type="text"
           value={codigoDraft}
@@ -183,38 +188,33 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
               void commitCodigo();
             }
           }}
-          placeholder="Sin código"
+          placeholder="Sin cód."
           title={
             linkedCodigo
               ? `Código Master: ${linkedCodigo}`
               : 'Ingresa o escanea un código de Master General para vincular descripción'
           }
           aria-label={`Código material fila ${row.id}`}
-          className="w-full h-7 px-1.5 font-mono-tabular text-[11px] font-bold text-[#1e3a5f] bg-white/85 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:bg-white placeholder:text-slate-400 placeholder:font-normal"
+          className="w-full h-7 px-1.5 font-mono-tabular text-[11px] font-bold text-[#0f2942] bg-white/90 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:bg-white placeholder:text-slate-400 placeholder:font-normal"
         />
       </td>
-      {/* 5. Descripcion */}
+
+      {/* 5. Descripción */}
       <td
-        className="border-r border-slate-300 px-2.5 py-1.5 min-w-[230px] max-w-[340px] leading-snug"
+        className="border-r border-slate-200 px-2.5 py-1.5 min-w-[180px] leading-snug break-words"
         title={row.descripcion}
       >
         {row.descripcion}
       </td>
-      {/* 6. Categoria */}
-      <td className="border-r border-slate-300 px-2 py-1.5 whitespace-nowrap text-slate-800">
-        {row.categoria}
+
+      {/* 6. Categoría */}
+      <td className="border-r border-slate-200 px-2 py-1.5 text-[11px] text-slate-700 whitespace-nowrap">
+        {row.categoria || <span className="text-slate-400">—</span>}
       </td>
-      {/* 7. Cantidad SOLI */}
-      <td className="border-r border-slate-300 px-2 py-1.5 text-right font-mono-tabular font-medium whitespace-nowrap">
-        {formatQuantity(row.cantidad_soli)}
-      </td>
-      {/* 8. Unidad */}
-      <td className="border-r border-slate-300 px-2 py-1.5 text-center whitespace-nowrap uppercase text-[11px] font-medium text-slate-700">
-        {row.unidad}
-      </td>
-      {/* 9. CANT.RET. */}
+
+      {/* 7. Cant. Retirada */}
       <td
-        className={`border-r border-slate-300 p-0.5 w-[98px] ${
+        className={`border-r border-slate-200 p-1 w-24 ${
           exceedsStock ? 'bg-red-100' : ''
         }`}
         title={
@@ -243,30 +243,28 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
                 e.currentTarget.blur();
               }
             }}
-            className={`w-full h-7 px-1.5 text-right font-mono-tabular text-[12px] font-semibold rounded-sm focus:outline-none focus:ring-2 ${
+            className={`w-full h-7 px-1.5 text-right font-mono-tabular text-[12px] font-bold rounded-sm focus:outline-none focus:ring-2 ${
               exceedsStock
                 ? 'bg-red-50 border border-red-600 text-red-900 focus:ring-red-600'
-                : 'bg-white/85 border border-slate-300 focus:ring-[#1e3a5f] focus:bg-white'
+                : 'bg-white/90 border border-slate-300 focus:ring-cyan-600 focus:bg-white'
             }`}
           />
           {exceedsStock && (
             <span className="inline-flex items-center justify-center gap-0.5 text-[10px] font-bold text-red-800 leading-none py-0.5">
               <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-              Excede stock
+              Sin stock
             </span>
           )}
         </div>
       </td>
-      {/* 10. RESTA SALIR */}
-      <td
-        className={`border-r border-slate-300 px-2 py-1.5 text-right font-mono-tabular font-semibold whitespace-nowrap ${
-          highlightResta ? 'bg-yellow-100 text-amber-950' : 'text-slate-800'
-        }`}
-      >
-        {formatQuantity(restaSalir)}
+
+      {/* 8. Unidad */}
+      <td className="border-r border-slate-200 px-2 py-1.5 text-center whitespace-nowrap uppercase text-[11px] font-semibold text-slate-700">
+        {row.unidad || '—'}
       </td>
-      {/* 11. DNI */}
-      <td className="border-r border-slate-300 p-0.5 w-[108px]">
+
+      {/* 9. DNI */}
+      <td className="border-r border-slate-200 p-1 w-24">
         <input
           type="text"
           maxLength={20}
@@ -283,29 +281,33 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
               void commitDni(true);
             }
           }}
-          className="w-full h-7 px-1.5 font-mono-tabular text-[12px] bg-white/85 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:bg-white placeholder:text-slate-400"
+          className="w-full h-7 px-1.5 font-mono-tabular text-[11.5px] bg-white/90 border border-slate-300 rounded-sm focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:bg-white placeholder:text-slate-400"
         />
       </td>
-      {/* 12. NOMBRE */}
+
+      {/* 10. Nombre */}
       <td
-        className="border-r border-slate-300 px-2 py-1.5 min-w-[165px] max-w-[220px] truncate font-medium text-slate-900"
+        className="border-r border-slate-200 px-2 py-1.5 min-w-[125px] max-w-[175px] truncate font-medium text-slate-900"
         title={row.nombre || ''}
       >
         {row.nombre || <span className="text-slate-400">—</span>}
       </td>
-      {/* 13. CARGO */}
+
+      {/* 11. Cargo */}
       <td
-        className="border-r border-slate-300 px-2 py-1.5 min-w-[125px] max-w-[175px] truncate text-slate-800"
+        className="border-r border-slate-200 px-2 py-1.5 min-w-[100px] max-w-[145px] truncate text-slate-700"
         title={row.cargo || ''}
       >
         {row.cargo || <span className="text-slate-400">—</span>}
       </td>
-      {/* 14. FECHA DE RETIRO */}
-      <td className="border-r border-slate-300 px-2 py-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-slate-800">
+
+      {/* 12. Fecha y Hora de Despacho */}
+      <td className="border-r border-slate-200 px-2 py-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-slate-800">
         {row.fecha_retiro || <span className="text-slate-400">—</span>}
       </td>
-      {/* 15. ESTADO */}
-      <td className={`px-1 py-0.5 w-[132px] ${isAdmin ? 'border-r border-slate-300' : ''}`}>
+
+      {/* 13. Estado */}
+      <td className={`px-1.5 py-1 w-32 ${isAdmin ? 'border-r border-slate-200' : ''}`}>
         <div className="flex items-center gap-1">
           <select
             aria-label={`Estado fila ${row.id}`}
@@ -313,18 +315,19 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
             onChange={(e) => {
               void onChangeEstado(row, e.target.value as EstadoMaterial);
             }}
-            className="w-full h-7 px-1.5 text-[11px] font-semibold bg-white/90 border border-slate-300 rounded-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] cursor-pointer"
+            className="w-full h-7 px-1.5 text-[11px] font-bold bg-white/95 border border-slate-300 rounded-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-600 cursor-pointer"
           >
             <option value="POR RETIRAR">POR RETIRAR</option>
             <option value="RETIRADO">RETIRADO</option>
           </select>
           {isSaving && (
-            <Loader2 className="w-3.5 h-3.5 text-[#1e3a5f] animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 text-cyan-700 animate-spin shrink-0" />
           )}
         </div>
       </td>
+
       {isAdmin && (
-        <td className="px-1.5 py-1 text-center w-14">
+        <td className="px-1.5 py-1 text-center w-12">
           <button
             type="button"
             disabled={isSaving}
@@ -372,30 +375,27 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onClearFilters,
 }) => {
   const columns = [
-    { label: 'Hoja', align: 'text-center' },
-    { label: 'Linea N', align: 'text-left' },
-    { label: 'Item (Marl)', align: 'text-center' },
-    { label: 'Diametro (Size)', align: 'text-center' },
-    { label: 'CODIGO', align: 'text-left' },
-    { label: 'Descripcion', align: 'text-left' },
-    { label: 'Categoria', align: 'text-left' },
-    { label: 'Cantidad SOLI', align: 'text-right' },
-    { label: 'Unidad', align: 'text-center' },
-    { label: 'CANT.RET.', align: 'text-right' },
-    { label: 'RESTA SALIR', align: 'text-right' },
-    { label: 'DNI', align: 'text-left' },
-    { label: 'NOMBRE', align: 'text-left' },
-    { label: 'CARGO', align: 'text-left' },
-    { label: 'FECHA DE RETIRO', align: 'text-left' },
-    { label: 'ESTADO', align: 'text-left' },
-    ...(isAdmin ? [{ label: 'Acción', align: 'text-center' }] : []),
+    { label: 'Hoja', align: 'text-center', width: 'w-14' },
+    { label: 'Isométrico', align: 'text-left', width: 'w-24' },
+    { label: 'Línea N°', align: 'text-left', width: 'w-28' },
+    { label: 'Código', align: 'text-left', width: 'w-24' },
+    { label: 'Descripción', align: 'text-left', width: 'min-w-[180px]' },
+    { label: 'Categoría', align: 'text-left', width: 'w-24' },
+    { label: 'Cant. Retirada', align: 'text-right', width: 'w-24' },
+    { label: 'Unidad', align: 'text-center', width: 'w-16' },
+    { label: 'DNI', align: 'text-left', width: 'w-24' },
+    { label: 'Nombre', align: 'text-left', width: 'min-w-[125px]' },
+    { label: 'Cargo', align: 'text-left', width: 'min-w-[100px]' },
+    { label: 'Fecha/Hora Despacho', align: 'text-left', width: 'w-36' },
+    { label: 'Estado', align: 'text-left', width: 'w-32' },
+    ...(isAdmin ? [{ label: 'Acción', align: 'text-center', width: 'w-12' }] : []),
   ];
   const totalColSpan = columns.length + (isAdmin && selectionMode ? 1 : 0);
 
   if (!isConfigured) {
     return (
-      <div className="bg-white border border-slate-300 rounded-md px-6 py-14 text-center">
-        <Database className="w-9 h-9 text-[#1e3a5f] mx-auto mb-3" />
+      <div className="bg-white/95 border border-slate-200 rounded-lg shadow-sm px-6 py-14 text-center">
+        <Database className="w-9 h-9 text-[#0f2942] mx-auto mb-3" />
         <h2 className="text-lg font-semibold text-slate-900 mb-1">
           Conexión a Supabase requerida
         </h2>
@@ -414,7 +414,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
           <button
             type="button"
             onClick={onOpenConfig}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Database className="w-4 h-4" />
             Configurar Supabase
@@ -425,15 +425,15 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   }
 
   return (
-    <div className="bg-white border border-slate-300 rounded-md overflow-hidden">
-      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-295px)] min-h-[340px]">
+    <div className="bg-white/85 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-295px)] min-h-[320px]">
         <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 z-10 bg-[#1e3a5f] text-white shadow-xs">
+          <thead className="sticky top-0 z-10 bg-[#0f2942] text-white shadow-xs">
             <tr>
               {isAdmin && selectionMode && (
                 <th
                   scope="col"
-                  className="border-r border-[#2d4f7c] px-2 py-2.5 text-center w-10"
+                  className="border-r border-[#1e4368] px-2 py-2.5 text-center w-9"
                 >
                   <input
                     type="checkbox"
@@ -451,7 +451,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                 <th
                   key={col.label}
                   scope="col"
-                  className={`border-r border-[#2d4f7c] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap ${col.align}`}
+                  className={`border-r border-[#1e4368] last:border-r-0 px-2 py-2.5 text-[11px] font-semibold tracking-wide leading-tight whitespace-nowrap ${col.align} ${col.width}`}
                 >
                   {col.label}
                 </th>
@@ -464,15 +464,15 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
               Array.from({ length: 8 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-slate-200 bg-white">
                   {Array.from({ length: totalColSpan }).map((__, cIdx) => (
-                    <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
-                      <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full min-w-[44px]" />
+                    <td key={cIdx} className="border-r border-slate-200 px-2 py-2.5">
+                      <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full min-w-[36px]" />
                     </td>
                   ))}
                 </tr>
               ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={totalColSpan} className="px-6 py-14 text-center bg-white">
+                <td colSpan={totalColSpan} className="px-6 py-14 text-center bg-white/90">
                   {totalCount === 0 ? (
                     <div className="max-w-md mx-auto">
                       <FileSpreadsheet className="w-9 h-9 text-slate-400 mx-auto mb-3" />
@@ -481,14 +481,14 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                       </h3>
                       <p className="text-sm text-slate-600 mb-4">
                         {isAdmin
-                          ? 'Pega las filas directamente desde Excel para cargar materiales en materiales_isometrico.'
-                          : 'Aún no hay materiales cargados. Solicita al Administrador importar el listado.'}
+                          ? 'Registra despachos desde el carrito superior o pega filas desde Excel.'
+                          : 'Aún no hay salidas registradas. Utiliza el Despacho Rápido por Código arriba para comenzar.'}
                       </p>
                       {isAdmin && (
                         <button
                           type="button"
                           onClick={onOpenImport}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <FileSpreadsheet className="w-4 h-4" />
                           Importar Materiales (Pegar desde Excel)
@@ -502,7 +502,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                         Ningún registro coincide con los filtros
                       </h3>
                       <p className="text-sm text-slate-600 mb-4">
-                        Ajusta la búsqueda por Linea N, Descripcion, DNI o Estado.
+                        Ajusta la búsqueda por Código, Línea N°, Descripción, DNI o Estado.
                       </p>
                       <button
                         type="button"

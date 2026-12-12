@@ -32,8 +32,8 @@ import { MaterialsTable } from './components/MaterialsTable';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
   QuickBarcodeDispatchBar,
-  type QuickDispatchRequest,
-  type QuickDispatchResult,
+  type BatchDispatchRequest,
+  type BatchDispatchResult,
 } from './components/QuickBarcodeDispatchBar';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { UsersManagementModal } from './components/UsersManagementModal';
@@ -59,7 +59,6 @@ import {
   resolveSequentialCodesForBatch,
 } from './utils/codeGenerator';
 import {
-  computeRestaSalir,
   exportWorkbookToXlsx,
   findMasterItemByCode,
   formatFechaRetiro,
@@ -392,6 +391,14 @@ export function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [materials]);
 
+  const distinctIsometricos = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of materials) {
+      if (m.item_marl.trim()) set.add(m.item_marl.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [materials]);
+
   const filteredMaterials = useMemo(() => {
     const qCodigo = filterSalidaCodigo.trim().toLowerCase();
     const qLinea = filterLinea.trim().toLowerCase();
@@ -405,7 +412,13 @@ export function App() {
           stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo ?? '';
         if (!matchesCodigoQuery(linkedCodigo, qCodigo)) return false;
       }
-      if (qLinea && !row.linea_n.toLowerCase().includes(qLinea)) return false;
+      if (
+        qLinea &&
+        !row.linea_n.toLowerCase().includes(qLinea) &&
+        !row.item_marl.toLowerCase().includes(qLinea)
+      ) {
+        return false;
+      }
       if (qDesc && !row.descripcion.toLowerCase().includes(qDesc)) return false;
       if (qDni && !row.dni.toLowerCase().includes(qDni)) return false;
       return true;
@@ -423,7 +436,7 @@ export function App() {
   const salidasSummary = useMemo(() => {
     let porRetirar = 0;
     let retirados = 0;
-    let totalSaldo = 0;
+    let totalRetirado = 0;
 
     for (const row of filteredMaterials) {
       if (row.estado === 'RETIRADO') {
@@ -431,15 +444,14 @@ export function App() {
       } else {
         porRetirar += 1;
       }
-      const resta = computeRestaSalir(row.cantidad_soli, row.cant_ret);
-      if (resta > 0) totalSaldo += resta;
+      totalRetirado += Number(row.cant_ret) || 0;
     }
 
     return {
       total: filteredMaterials.length,
       porRetirar,
       retirados,
-      totalSaldo: roundQty(totalSaldo),
+      totalRetirado: roundQty(totalRetirado),
     };
   }, [filteredMaterials]);
 
@@ -784,140 +796,95 @@ export function App() {
     return data as Pick<Trabajador, 'dni' | 'nombre' | 'cargo'>;
   };
 
-  const handleQuickBarcodeDispatch = async (
-    req: QuickDispatchRequest
-  ): Promise<QuickDispatchResult> => {
+  const handleBatchBarcodeDispatch = async (
+    req: BatchDispatchRequest
+  ): Promise<BatchDispatchResult> => {
     const supabase = getSupabaseClient();
     if (!supabase || !currentUser) {
       return { ok: false, message: 'Sesión o conexión a Supabase no disponible.' };
     }
 
+    if (req.items.length === 0) {
+      return { ok: false, message: 'No hay ítems en la lista temporal.' };
+    }
+
     setActionError(null);
     const fechaActual = formatFechaRetiro(new Date());
+    const cleanIsometrico = req.isometrico.trim();
+    const cleanLinea = req.lineaN.trim();
+    const cleanHoja = req.hoja.trim();
 
-    // Warn if withdrawal exceeds available Master stock (still records cleanly unless blocked)
-    const resultingStock = roundQty(req.masterItem.stockActual - req.cantidad);
-    if (resultingStock < 0) {
+    // Verificar si algún ítem del lote supera su stock disponible
+    const lowStockNames: string[] = [];
+    for (const item of req.items) {
+      const masterItem = stockByDesc.get(item.normalizedDesc);
+      if (masterItem && roundQty(masterItem.stockActual - item.cantidad) < 0) {
+        lowStockNames.push(item.descripcion);
+      }
+    }
+    if (lowStockNames.length > 0) {
       setStockAlertMessage(
-        `Alerta de Stock: El retiro de "${req.masterItem.descripcion}" supera el STOCK ACTUAL en Master General (Stock resultante: ${formatQuantity(
-          resultingStock
-        )} ${req.masterItem.und}).`
+        `Alerta de Stock: Uno o más ítems despachados superan el STOCK ACTUAL en Master General (${lowStockNames.slice(0, 3).join(', ')}${lowStockNames.length > 3 ? '...' : ''}).`
       );
     }
 
-    if (req.pendingRow) {
-      const target = req.pendingRow;
-      const nextCantRet = roundQty(target.cant_ret + req.cantidad);
-      const nextEstado: EstadoMaterial =
-        nextCantRet >= target.cantidad_soli || target.cantidad_soli <= 0
-          ? 'RETIRADO'
-          : 'POR RETIRAR';
-
-      const updatePayload: {
-        cant_ret: number;
-        estado: EstadoMaterial;
-        fecha_retiro: string;
-        dni?: string;
-        nombre?: string;
-        cargo?: string;
-      } = {
-        cant_ret: nextCantRet,
-        estado: nextEstado,
-        fecha_retiro: fechaActual,
-      };
-
-      if (req.dni) {
-        updatePayload.dni = req.dni;
-        updatePayload.nombre = req.resolvedWorker?.nombre ?? target.nombre;
-        updatePayload.cargo = req.resolvedWorker?.cargo ?? target.cargo;
-      }
-
-      setRowSaving(target.id, true);
-      const { error } = await supabase
-        .from('materiales_isometrico')
-        .update(updatePayload)
-        .eq('id', target.id);
-      setRowSaving(target.id, false);
-
-      if (error) {
-        return {
-          ok: false,
-          message: `Error al actualizar fila isométrica #${target.id}: ${error.message}`,
-        };
-      }
-
-      setMaterials((prev) =>
-        prev.map((m) => (m.id === target.id ? { ...m, ...updatePayload } : m))
-      );
-
-      return {
-        ok: true,
-        message: `Despacho registrado en Línea ${target.linea_n}: ${formatQuantity(
-          req.cantidad
-        )} ${req.masterItem.und} de ${req.masterItem.codigo || req.masterItem.descripcion}.`,
-      };
-    }
-
-    // Insert new direct dispatch row in materiales_isometrico
-    const newRowPayload = {
-      hoja: '',
-      linea_n: req.lineaN.trim(),
-      item_marl: '',
+    const rowsToInsert = req.items.map((item) => ({
+      hoja: cleanHoja,
+      linea_n: cleanLinea,
+      item_marl: cleanIsometrico,
       diametro_size: '',
-      descripcion: req.masterItem.descripcion,
-      categoria: 'DESPACHO RAPIDO',
-      cantidad_soli: req.cantidad,
-      unidad: req.masterItem.und,
-      cant_ret: req.cantidad,
-      dni: req.dni,
-      nombre: req.resolvedWorker?.nombre ?? '',
-      cargo: req.resolvedWorker?.cargo ?? '',
+      descripcion: item.descripcion,
+      categoria: item.categoria || 'DESPACHO RAPIDO',
+      cantidad_soli: item.cantidad,
+      unidad: item.unidad,
+      cant_ret: item.cantidad,
+      dni: req.worker.dni,
+      nombre: req.worker.nombre,
+      cargo: req.worker.cargo,
       fecha_retiro: fechaActual,
       estado: 'RETIRADO' as EstadoMaterial,
-    };
+    }));
 
     const { data, error } = await supabase
       .from('materiales_isometrico')
-      .insert(newRowPayload)
+      .insert(rowsToInsert)
       .select(
         'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
-      )
-      .single();
+      );
 
     if (error) {
       return {
         ok: false,
-        message: `Error al registrar salida en Supabase: ${error.message}`,
+        message: `Error al guardar salida múltiple en Supabase: ${error.message}`,
       };
     }
 
-    const inserted = data as MaterialIsometrico;
-    setMaterials((prev) => [
-      ...prev,
-      {
-        ...inserted,
-        hoja: inserted.hoja ?? '',
-        linea_n: inserted.linea_n ?? '',
-        item_marl: inserted.item_marl ?? '',
-        diametro_size: inserted.diametro_size ?? '',
-        descripcion: inserted.descripcion ?? '',
-        categoria: inserted.categoria ?? '',
-        cantidad_soli: Number(inserted.cantidad_soli) || 0,
-        unidad: inserted.unidad ?? '',
-        cant_ret: Number(inserted.cant_ret) || 0,
-        dni: inserted.dni ?? '',
-        nombre: inserted.nombre ?? '',
-        cargo: inserted.cargo ?? '',
-        fecha_retiro: inserted.fecha_retiro ?? '',
-        estado: inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
-      },
-    ]);
+    const insertedRows = ((data as MaterialIsometrico[] | null) ?? []).map((inserted) => ({
+      ...inserted,
+      hoja: inserted.hoja ?? '',
+      linea_n: inserted.linea_n ?? '',
+      item_marl: inserted.item_marl ?? '',
+      diametro_size: inserted.diametro_size ?? '',
+      descripcion: inserted.descripcion ?? '',
+      categoria: inserted.categoria ?? '',
+      cantidad_soli: Number(inserted.cantidad_soli) || 0,
+      unidad: inserted.unidad ?? '',
+      cant_ret: Number(inserted.cant_ret) || 0,
+      dni: inserted.dni ?? '',
+      nombre: inserted.nombre ?? '',
+      cargo: inserted.cargo ?? '',
+      fecha_retiro: inserted.fecha_retiro ?? '',
+      estado: (inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR') as EstadoMaterial,
+    }));
+
+    setMaterials((prev) => [...prev, ...insertedRows]);
+    await loadAllData();
 
     return {
       ok: true,
-      message: `Salida registrada (${req.masterItem.codigo}): ${formatQuantity(
-        req.cantidad
-      )} ${req.masterItem.und} para Línea ${req.lineaN.trim()}.`,
+      message: `Salida grabada: ${insertedRows.length} ${
+        insertedRows.length === 1 ? 'ítem guardado' : 'ítems guardados'
+      } para ${req.worker.nombre} · Iso ${cleanIsometrico} · Línea ${cleanLinea} (${fechaActual}).`,
     };
   };
 
@@ -1234,21 +1201,33 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-slate-100/80 text-slate-900 flex flex-col relative">
+      {/* Subtle Centered Logo Watermark */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 flex items-center justify-center opacity-5 z-0 select-none overflow-hidden no-print"
+      >
+        <img
+          src="/icon-512.png"
+          alt=""
+          className="w-[340px] h-[340px] sm:w-[460px] sm:h-[460px] object-contain rounded-3xl"
+        />
+      </div>
+
       {/* Enterprise Top Header */}
-      <header className="bg-[#1e3a5f] text-white border-b border-[#162d4a] no-print">
+      <header className="relative z-20 bg-gradient-to-r from-[#0b1f33] via-[#0f2942] to-[#133654] text-white border-b-2 border-cyan-500/60 shadow-sm no-print">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/icon-512.png"
               alt="IEC Malvinas"
-              className="w-9 h-9 rounded-lg border border-white/20 shrink-0 object-cover"
+              className="w-9 h-9 rounded-lg border border-cyan-400/35 shadow-xs shrink-0 object-cover"
             />
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-bold tracking-tight text-white leading-tight truncate">
                 Control de Materiales por Isométrico
               </h1>
-              <p className="text-xs text-slate-200 tracking-wide truncate">
+              <p className="text-xs text-cyan-200/90 tracking-wide truncate">
                 IEC CON PLANTA DE GAS MALVINAS
               </p>
             </div>
@@ -1264,27 +1243,27 @@ export function App() {
                     setWorkersInitialDni('');
                     setIsWorkersOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#284b78] hover:bg-[#325b91] border border-[#3d6ca8] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Users className="w-3.5 h-3.5" />
+                  <Users className="w-3.5 h-3.5 text-cyan-300" />
                   Base de Trabajadores
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsImportOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-cyan-50 hover:bg-white rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-700" />
                   Importar Materiales (Pegar desde Excel)
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsUsersOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#284b78] hover:bg-[#325b91] border border-[#3d6ca8] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#173f63] hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-cyan-300" />
                   Gestión de Usuarios
                 </button>
               </>
@@ -1304,7 +1283,7 @@ export function App() {
                 ingresos.length === 0 &&
                 materials.length === 0
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#284b78] hover:bg-[#325b91] border border-[#3d6ca8] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/40 disabled:opacity-50 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Exportar a Excel (.xlsx)
@@ -1316,20 +1295,20 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setIsConfigOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-[#284b78] border border-[#3d6ca8] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-cyan-100 hover:bg-[#173f63] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Database className="w-3.5 h-3.5" />
+                <Database className="w-3.5 h-3.5 text-cyan-300" />
                 Configurar Supabase
               </button>
             )}
 
             {/* Authenticated User & Logout */}
-            <div className="flex items-center gap-3 pl-3 ml-1 border-l border-[#3d6ca8]">
+            <div className="flex items-center gap-3 pl-3 ml-1 border-l border-cyan-500/35">
               <div className="text-right leading-tight">
                 <div className="text-xs font-semibold text-white max-w-[180px] truncate">
                   {currentUser.nombre}
                 </div>
-                <div className="text-[11px] text-slate-200 whitespace-nowrap">
+                <div className="text-[11px] text-cyan-200 whitespace-nowrap">
                   {currentUser.rol === 'admin' ? 'Admin' : 'Despachador'}
                 </div>
               </div>
@@ -1339,7 +1318,7 @@ export function App() {
                 onClick={() => {
                   void handleSignOut();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#162d4a] hover:bg-[#0f2138] border border-[#3d6ca8] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0b1f33] hover:bg-[#071524] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Cerrar sesión
@@ -1349,22 +1328,22 @@ export function App() {
         </div>
       </header>
 
-      {/* 3 Main Navigation Tabs below the blue header */}
+      {/* 3 Main Navigation Tabs below the petroleum-navy header */}
       <nav
         aria-label="Módulos principales de almacén"
-        className="bg-white border-b border-slate-300 no-print"
+        className="relative z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 shadow-2xs no-print"
       >
-        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto">
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 flex items-center gap-1.5 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('salidas')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'salidas'
-                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
             }`}
           >
-            <Layers className="w-4 h-4" />
+            <Layers className="w-4 h-4 text-cyan-700" />
             SALIDAS (Isométricos)
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({materials.length})
@@ -1376,11 +1355,11 @@ export function App() {
             onClick={() => setActiveTab('ingresos')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'ingresos'
-                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
             }`}
           >
-            <PackagePlus className="w-4 h-4" />
+            <PackagePlus className="w-4 h-4 text-cyan-700" />
             INGRESOS DE ALMACÉN
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({ingresos.length})
@@ -1392,11 +1371,11 @@ export function App() {
             onClick={() => setActiveTab('master')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'master'
-                ? 'border-[#1e3a5f] text-[#1e3a5f] bg-slate-50/70'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
             }`}
           >
-            <PackageCheck className="w-4 h-4" />
+            <PackageCheck className="w-4 h-4 text-cyan-700" />
             MASTER GENERAL (Stock)
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({masterItems.length})
@@ -1405,12 +1384,12 @@ export function App() {
         </div>
       </nav>
 
-      <main className="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3 no-print">
+      <main className="relative z-10 flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3.5 no-print">
         {/* Fetch / Action Error Banner */}
         {(fetchError || actionError) && (
           <div
             role="alert"
-            className="bg-red-50 border border-red-300 rounded-md px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-red-900"
+            className="bg-red-50/95 border border-red-300 rounded-lg shadow-xs px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-red-900"
           >
             <span>{fetchError || actionError}</span>
             <button
@@ -1436,8 +1415,9 @@ export function App() {
               masterItems={masterItems}
               materials={materials}
               distinctLineas={distinctLineas}
+              distinctIsometricos={distinctIsometricos}
               onLookupWorker={handleLookupWorkerByDni}
-              onRegisterDispatch={handleQuickBarcodeDispatch}
+              onRegisterBatchDispatch={handleBatchBarcodeDispatch}
               onOpenAddWorker={(dni) => {
                 if (!isAdmin) return;
                 setPendingDniRowId(null);
@@ -1448,7 +1428,7 @@ export function App() {
 
             <section
               aria-label="Filtros de salidas isométricas"
-              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
+              className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm p-3 flex flex-wrap items-end gap-3"
             >
               <div className="w-36 min-w-[130px]">
                 <label
@@ -1474,7 +1454,7 @@ export function App() {
                   htmlFor="filter-linea"
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
-                  Linea N
+                  Isométrico / Línea N°
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1484,8 +1464,8 @@ export function App() {
                     list="lineas-isometrico-list"
                     value={filterLinea}
                     onChange={(e) => setFilterLinea(normalizeScannerSearch(e.target.value))}
-                    placeholder="Filtrar Linea N..."
-                    className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                    placeholder="Filtrar Isométrico o Línea N°..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600"
                   />
                   <datalist id="lineas-isometrico-list">
                     {distinctLineas.map((linea) => (
@@ -1552,7 +1532,7 @@ export function App() {
                       onClick={() => setFilterEstado(opt.value)}
                       className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         filterEstado === opt.value
-                          ? 'bg-[#1e3a5f] text-white'
+                          ? 'bg-cyan-700 text-white shadow-2xs'
                           : 'text-slate-700 hover:text-slate-900'
                       }`}
                     >
@@ -1599,11 +1579,11 @@ export function App() {
             </section>
 
             {/* Unboxed Summary & Visual Legend */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-700">
               <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
                 <span>
                   Mostrando{' '}
-                  <strong className="font-mono-tabular text-slate-900">
+                  <strong className="font-mono-tabular text-slate-950">
                     {salidasSummary.total}
                   </strong>{' '}
                   ítems
@@ -1611,38 +1591,34 @@ export function App() {
                 <span aria-hidden="true">·</span>
                 <span>
                   Por retirar:{' '}
-                  <strong className="font-mono-tabular text-green-900">
+                  <strong className="font-mono-tabular text-emerald-900">
                     {salidasSummary.porRetirar}
                   </strong>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
                   Retirados:{' '}
-                  <strong className="font-mono-tabular text-sky-900">
+                  <strong className="font-mono-tabular text-cyan-900">
                     {salidasSummary.retirados}
                   </strong>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Suma saldo por salir:{' '}
-                  <strong className="font-mono-tabular text-amber-900">
-                    {formatQuantity(salidasSummary.totalSaldo)}
+                  Total Cant. Retirada:{' '}
+                  <strong className="font-mono-tabular text-[#0f2942]">
+                    {formatQuantity(salidasSummary.totalRetirado)}
                   </strong>
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-700">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 inline-block bg-green-100 border border-slate-300 rounded-xs" />
+                  <span className="w-3.5 h-3.5 inline-block bg-emerald-100 border border-emerald-300 rounded-xs" />
                   POR RETIRAR
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 inline-block bg-sky-100 border border-slate-300 rounded-xs" />
+                  <span className="w-3.5 h-3.5 inline-block bg-sky-100 border border-sky-300 rounded-xs" />
                   RETIRADO
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 inline-block bg-yellow-100 border border-slate-300 rounded-xs" />
-                  RESTA SALIR &gt; 0
                 </span>
               </div>
             </div>
@@ -1801,7 +1777,7 @@ export function App() {
           <>
             <section
               aria-label="Filtros y acciones de ingresos de almacén"
-              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end justify-between gap-3"
+              className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm p-3 flex flex-wrap items-end justify-between gap-3"
             >
               <div className="flex-1 min-w-[260px] max-w-lg">
                 <label
@@ -1906,7 +1882,7 @@ export function App() {
           <>
             <section
               aria-label="Filtros de Master General"
-              className="bg-white border border-slate-300 rounded-md p-3 flex flex-wrap items-end gap-3"
+              className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm p-3 flex flex-wrap items-end gap-3"
             >
               <div className="flex-1 min-w-[240px]">
                 <label
@@ -1949,7 +1925,7 @@ export function App() {
                       onClick={() => setFilterMasterEstado(opt.value)}
                       className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         filterMasterEstado === opt.value
-                          ? 'bg-[#1e3a5f] text-white'
+                          ? 'bg-cyan-700 text-white shadow-2xs'
                           : 'text-slate-700 hover:text-slate-900'
                       }`}
                     >

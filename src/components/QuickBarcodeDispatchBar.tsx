@@ -2,10 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Loader2,
   PackageCheck,
+  Plus,
   RotateCcw,
   ScanBarcode,
+  ShoppingCart,
+  Trash2,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
@@ -15,26 +19,36 @@ import type {
   Trabajador,
 } from '../types/database';
 import {
-  computeRestaSalir,
   findMasterItemByCode,
   formatQuantity,
+  matchesCodigoQuery,
   normalizeScannerSearch,
   parseNumericInput,
 } from '../utils/formatters';
+import { normalizeMaterialText, roundQty } from '../utils/stockCalculator';
 
-export interface QuickDispatchRequest {
-  masterItem: MasterStockItem;
-  pendingRow: MaterialIsometrico | null;
-  lineaN: string;
+export interface QuickCartItem {
+  key: string;
+  codigo: string;
+  normalizedDesc: string;
+  descripcion: string;
+  categoria: string;
+  unidad: string;
   cantidad: number;
-  dni: string;
-  resolvedWorker: Pick<Trabajador, 'dni' | 'nombre' | 'cargo'> | null;
+  stockDisponible: number;
 }
 
-export interface QuickDispatchResult {
+export interface BatchDispatchRequest {
+  items: QuickCartItem[];
+  isometrico: string;
+  lineaN: string;
+  hoja: string;
+  worker: Pick<Trabajador, 'dni' | 'nombre' | 'cargo'>;
+}
+
+export interface BatchDispatchResult {
   ok: boolean;
   message?: string;
-  unregisteredDni?: string;
 }
 
 interface QuickBarcodeDispatchBarProps {
@@ -43,12 +57,13 @@ interface QuickBarcodeDispatchBarProps {
   masterItems: MasterStockItem[];
   materials: MaterialIsometrico[];
   distinctLineas: string[];
+  distinctIsometricos: string[];
   onLookupWorker: (
     dni: string
   ) => Promise<Pick<Trabajador, 'dni' | 'nombre' | 'cargo'> | null>;
-  onRegisterDispatch: (
-    payload: QuickDispatchRequest
-  ) => Promise<QuickDispatchResult>;
+  onRegisterBatchDispatch: (
+    payload: BatchDispatchRequest
+  ) => Promise<BatchDispatchResult>;
   onOpenAddWorker?: (dni: string) => void;
 }
 
@@ -58,81 +73,104 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   masterItems,
   materials,
   distinctLineas,
+  distinctIsometricos,
   onLookupWorker,
-  onRegisterDispatch,
+  onRegisterBatchDispatch,
   onOpenAddWorker,
 }) => {
   const codeInputRef = useRef<HTMLInputElement | null>(null);
-  const qtyInputRef = useRef<HTMLInputElement | null>(null);
   const dniInputRef = useRef<HTMLInputElement | null>(null);
+  const isometricoInputRef = useRef<HTMLInputElement | null>(null);
+  const lineaInputRef = useRef<HTMLInputElement | null>(null);
+  const hojaInputRef = useRef<HTMLInputElement | null>(null);
+  const searchBoxContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const [codeDraft, setCodeDraft] = useState('');
-  const [selectedPendingId, setSelectedPendingId] = useState<string>('NEW');
-  const [lineaDraft, setLineaDraft] = useState('');
-  const [cantDraft, setCantDraft] = useState('1');
+  // 1. Encabezado Único del Despacho (4 campos fijos para todo el carrito)
   const [dniDraft, setDniDraft] = useState('');
-
   const [resolvedWorker, setResolvedWorker] = useState<Pick<
     Trabajador,
     'dni' | 'nombre' | 'cargo'
   > | null>(null);
   const [checkingDni, setCheckingDni] = useState(false);
   const [dniNotFound, setDniNotFound] = useState<string | null>(null);
+  const [isometricoDraft, setIsometricoDraft] = useState('');
+  const [lineaDraft, setLineaDraft] = useState('');
+  const [hojaDraft, setHojaDraft] = useState('');
 
+  // 2. Buscador de Código de Barras / Producto + Dropdown manual
+  const [codeDraft, setCodeDraft] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+
+  // 3. Carrito de Salida
+  const [cartItems, setCartItems] = useState<QuickCartItem[]>([]);
+  const [qtyInputs, setQtyInputs] = useState<Record<string, string>>({});
+
+  // 4. Estado de guardado
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
 
-  const matchedMaster = useMemo(
-    () => findMasterItemByCode(masterItems, codeDraft),
-    [masterItems, codeDraft]
-  );
-
-  const pendingRowsForMaterial = useMemo(() => {
-    if (!matchedMaster) return [];
-    return materials.filter(
-      (row) =>
-        row.estado === 'POR RETIRAR' &&
-        row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase() ===
-          matchedMaster.normalizedDesc
-    );
-  }, [matchedMaster, materials]);
-
-  const selectedPendingRow = useMemo(() => {
-    if (selectedPendingId === 'NEW') return null;
-    const numericId = Number(selectedPendingId);
-    return pendingRowsForMaterial.find((r) => r.id === numericId) ?? null;
-  }, [selectedPendingId, pendingRowsForMaterial]);
-
-  // Reset pending row selection when scanned material changes
   useEffect(() => {
-    setSelectedPendingId('NEW');
-  }, [matchedMaster?.key]);
+    const timer = window.setTimeout(() => {
+      codeInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-  const handleSelectPendingRow = (value: string) => {
-    setSelectedPendingId(value);
-    if (value === 'NEW') return;
-    const row = pendingRowsForMaterial.find((r) => r.id === Number(value));
-    if (!row) return;
-    if (row.linea_n.trim()) {
-      setLineaDraft(normalizeScannerSearch(row.linea_n));
-    }
-    const saldo = computeRestaSalir(row.cantidad_soli, row.cant_ret);
-    setCantDraft(formatQuantity(saldo > 0 ? saldo : 1));
-    if (row.dni.trim()) {
-      setDniDraft(row.dni.trim());
-      if (row.nombre.trim()) {
-        setResolvedWorker({
-          dni: row.dni.trim(),
-          nombre: row.nombre.trim(),
-          cargo: row.cargo.trim(),
-        });
-        setDniNotFound(null);
+  // Cerrar dropdown al hacer clic fuera
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        searchBoxContainerRef.current &&
+        !searchBoxContainerRef.current.contains(event.target as Node)
+      ) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  // Categoría desde catálogo de isométricos existente si aplica
+  const categoriaByDesc = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of materials) {
+      const key = normalizeMaterialText(row.descripcion);
+      if (key && row.categoria?.trim() && !map.has(key)) {
+        map.set(key, row.categoria.trim());
       }
     }
-  };
+    return map;
+  }, [materials]);
+
+  // Sugerencias de Master General filtradas en tiempo real para clic manual o navegación con teclado
+  const suggestions = useMemo(() => {
+    const q = codeDraft.trim().toLowerCase();
+    const list = !q
+      ? masterItems
+      : masterItems.filter(
+          (item) =>
+            matchesCodigoQuery(item.codigo, q) ||
+            item.descripcion.toLowerCase().includes(q)
+        );
+    return list.slice(0, 14);
+  }, [masterItems, codeDraft]);
+
+  useEffect(() => {
+    setHighlightedIdx(0);
+  }, [codeDraft, dropdownOpen]);
+
+  // Mapa de cantidades ya en carrito para mostrar stock restante estimado en sugerencias
+  const inCartQtyByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cartItems) {
+      map.set(item.normalizedDesc, roundQty((map.get(item.normalizedDesc) ?? 0) + item.cantidad));
+    }
+    return map;
+  }, [cartItems]);
 
   const verifyDni = async (
     rawDni: string
@@ -159,70 +197,265 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     return null;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    const clean = dniDraft.trim();
+    if (!clean || !isConfigured) return;
+    if (resolvedWorker && resolvedWorker.dni === clean) return;
+
+    const handle = window.setTimeout(() => {
+      void verifyDni(clean);
+    }, 250);
+    return () => window.clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dniDraft, isConfigured]);
+
+  const refocusBarcodeInput = () => {
+    requestAnimationFrame(() => {
+      codeInputRef.current?.focus();
+    });
+  };
+
+  const addMasterItemToCart = (matched: MasterStockItem) => {
+    if (!isConfigured) {
+      setFeedback({
+        type: 'error',
+        text: 'Configura Supabase antes de agregar materiales.',
+      });
+      refocusBarcodeInput();
+      return;
+    }
+
+    const itemKey = `${matched.codigo || matched.normalizedDesc}__${matched.normalizedDesc}`;
+    const existingIndex = cartItems.findIndex(
+      (it) =>
+        (matched.codigo && it.codigo === matched.codigo) ||
+        it.normalizedDesc === matched.normalizedDesc
+    );
+
+    if (existingIndex >= 0) {
+      const targetItem = cartItems[existingIndex];
+      const nextQty = roundQty(targetItem.cantidad + 1);
+      setCartItems(
+        cartItems.map((it, idx) =>
+          idx === existingIndex
+            ? { ...it, cantidad: nextQty, stockDisponible: matched.stockActual }
+            : it
+        )
+      );
+      setQtyInputs((qPrev) => ({
+        ...qPrev,
+        [targetItem.key]: formatQuantity(nextQty),
+      }));
+      setFeedback({
+        type: 'success',
+        text: `+1 agregado a ${matched.codigo || matched.descripcion} (Total en carrito: ${formatQuantity(
+          nextQty
+        )} ${matched.und || 'UND'})`,
+      });
+    } else {
+      const newItem: QuickCartItem = {
+        key: itemKey,
+        codigo: matched.codigo || 'S/C',
+        normalizedDesc: matched.normalizedDesc,
+        descripcion: matched.descripcion,
+        categoria: categoriaByDesc.get(matched.normalizedDesc) || 'DESPACHO RAPIDO',
+        unidad: matched.und || 'UND',
+        cantidad: 1,
+        stockDisponible: matched.stockActual,
+      };
+      setCartItems((prev) => [...prev, newItem]);
+      setQtyInputs((qPrev) => ({
+        ...qPrev,
+        [itemKey]: '1',
+      }));
+      setFeedback({
+        type: 'success',
+        text: `Agregado al carrito: ${newItem.codigo} — ${newItem.descripcion}`,
+      });
+    }
+
+    setCodeDraft('');
+    setDropdownOpen(false);
+    refocusBarcodeInput();
+  };
+
+  const handleScanOrEnter = (rawInput: string) => {
+    const cleaned = normalizeScannerSearch(rawInput).trim();
+    if (!cleaned) {
+      refocusBarcodeInput();
+      return;
+    }
+
+    // 1. Coincidencia exacta por código (pistola)
+    const exactByCode = findMasterItemByCode(masterItems, cleaned);
+    if (exactByCode) {
+      addMasterItemToCart(exactByCode);
+      return;
+    }
+
+    // 2. Si hay sugerencia seleccionada/resaltada en el dropdown o resultado único
+    if (dropdownOpen && suggestions.length > 0 && suggestions[highlightedIdx]) {
+      addMasterItemToCart(suggestions[highlightedIdx]);
+      return;
+    }
+
+    if (suggestions.length === 1) {
+      addMasterItemToCart(suggestions[0]);
+      return;
+    }
+
+    setFeedback({
+      type: 'error',
+      text: `No se encontró "${cleaned}" en el MASTER GENERAL (Stock). Verifica el código o selecciona un producto de la lista.`,
+    });
+    setCodeDraft('');
+    refocusBarcodeInput();
+  };
+
+  const handleChangeItemQty = (itemKey: string, rawValue: string) => {
+    setQtyInputs((prev) => ({ ...prev, [itemKey]: rawValue }));
+    if (rawValue.trim() === '') return;
+    const parsed = parseNumericInput(rawValue);
+    if (parsed > 0) {
+      setCartItems((prev) =>
+        prev.map((it) => (it.key === itemKey ? { ...it, cantidad: parsed } : it))
+      );
+    }
+  };
+
+  const handleBlurItemQty = (itemKey: string) => {
+    const raw = qtyInputs[itemKey] ?? '';
+    const parsed = parseNumericInput(raw);
+    const safeQty = parsed > 0 ? parsed : 1;
+    setCartItems((prev) =>
+      prev.map((it) => (it.key === itemKey ? { ...it, cantidad: safeQty } : it))
+    );
+    setQtyInputs((prev) => ({ ...prev, [itemKey]: formatQuantity(safeQty) }));
+  };
+
+  const handleRemoveCartItem = (itemKey: string) => {
+    setCartItems((prev) => prev.filter((it) => it.key !== itemKey));
+    setQtyInputs((prev) => {
+      const next = { ...prev };
+      delete next[itemKey];
+      return next;
+    });
+    refocusBarcodeInput();
+  };
+
+  const handleResetAll = () => {
+    setDniDraft('');
+    setResolvedWorker(null);
+    setDniNotFound(null);
+    setIsometricoDraft('');
+    setLineaDraft('');
+    setHojaDraft('');
+    setCodeDraft('');
+    setDropdownOpen(false);
+    setCartItems([]);
+    setQtyInputs({});
+    setFeedback(null);
+    refocusBarcodeInput();
+  };
+
+  const handleSubmitBatch = async () => {
     setFeedback(null);
 
     if (!isConfigured) {
       setFeedback({
         type: 'error',
-        text: 'Configura Supabase antes de registrar despachos.',
+        text: 'Configura Supabase antes de grabar la salida.',
       });
       return;
     }
 
-    if (!matchedMaster) {
+    if (cartItems.length === 0) {
       setFeedback({
         type: 'error',
-        text: 'Escanea o ingresa un CÓDIGO válido existente en Master General.',
+        text: 'El Carrito de Salida está vacío. Escanea o selecciona al menos un producto.',
       });
-      codeInputRef.current?.focus();
+      refocusBarcodeInput();
       return;
     }
 
-    const qty = parseNumericInput(cantDraft);
-    if (qty <= 0) {
+    const cleanDni = dniDraft.trim();
+    if (!cleanDni) {
       setFeedback({
         type: 'error',
-        text: 'Ingresa una Cantidad a Retirar mayor a 0.',
+        text: 'Ingresa el DNI del Trabajador en el encabezado del despacho.',
       });
-      qtyInputRef.current?.focus();
+      dniInputRef.current?.focus();
+      return;
+    }
+
+    let workerForBatch = resolvedWorker;
+    if (!workerForBatch || workerForBatch.dni !== cleanDni) {
+      workerForBatch = await verifyDni(cleanDni);
+    }
+
+    if (!workerForBatch) {
+      setFeedback({
+        type: 'error',
+        text: `El DNI "${cleanDni}" no existe en la tabla de trabajadores.`,
+      });
+      dniInputRef.current?.focus();
+      return;
+    }
+
+    const cleanIsometrico = isometricoDraft.trim();
+    if (!cleanIsometrico) {
+      setFeedback({
+        type: 'error',
+        text: 'Ingresa el código o nombre del Isométrico en el encabezado.',
+      });
+      isometricoInputRef.current?.focus();
       return;
     }
 
     const cleanLinea = lineaDraft.trim();
-    if (!selectedPendingRow && !cleanLinea) {
+    if (!cleanLinea) {
       setFeedback({
         type: 'error',
-        text: 'Ingresa la Línea N° o selecciona una fila pendiente del isométrico.',
+        text: 'Ingresa la Línea N° en el encabezado del despacho.',
+      });
+      lineaInputRef.current?.focus();
+      return;
+    }
+
+    const cleanHoja = hojaDraft.trim();
+    if (!cleanHoja) {
+      setFeedback({
+        type: 'error',
+        text: 'Ingresa el N° de Hoja del plano en el encabezado.',
+      });
+      hojaInputRef.current?.focus();
+      return;
+    }
+
+    const invalidItem = cartItems.find((it) => it.cantidad <= 0);
+    if (invalidItem) {
+      setFeedback({
+        type: 'error',
+        text: `La cantidad de "${invalidItem.descripcion}" debe ser mayor a 0.`,
       });
       return;
     }
 
     setSubmitting(true);
-    let workerForDispatch = resolvedWorker;
-    if (dniDraft.trim() && (!workerForDispatch || workerForDispatch.dni !== dniDraft.trim())) {
-      workerForDispatch = await verifyDni(dniDraft);
-    }
-
-    const result = await onRegisterDispatch({
-      masterItem: matchedMaster,
-      pendingRow: selectedPendingRow,
-      lineaN: cleanLinea || selectedPendingRow?.linea_n || '',
-      cantidad: qty,
-      dni: dniDraft.trim(),
-      resolvedWorker: workerForDispatch,
+    const result = await onRegisterBatchDispatch({
+      items: cartItems,
+      isometrico: cleanIsometrico,
+      lineaN: cleanLinea,
+      hoja: cleanHoja,
+      worker: workerForBatch,
     });
     setSubmitting(false);
 
     if (!result.ok) {
       setFeedback({
         type: 'error',
-        text: result.message || 'No se pudo registrar la salida.',
+        text: result.message || 'No se pudo grabar la salida en Supabase.',
       });
-      if (result.unregisteredDni) {
-        setDniNotFound(result.unregisteredDni);
-      }
       return;
     }
 
@@ -230,350 +463,562 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       type: 'success',
       text:
         result.message ||
-        `Salida registrada: ${formatQuantity(qty)} ${matchedMaster.und} de ${
-          matchedMaster.codigo || matchedMaster.descripcion
-        }`,
+        `Salida grabada (${cartItems.length} ítems) para ${workerForBatch.nombre} · Iso ${cleanIsometrico}.`,
     });
 
-    // Clear scanned code & quantity so cursor is ready immediately for next barcode
+    // Limpiar carrito y encabezado para un nuevo despacho
+    setCartItems([]);
+    setQtyInputs({});
     setCodeDraft('');
-    setSelectedPendingId('NEW');
-    setCantDraft('1');
-    requestAnimationFrame(() => {
-      codeInputRef.current?.focus();
-    });
+    setDropdownOpen(false);
+    setDniDraft('');
+    setResolvedWorker(null);
+    setDniNotFound(null);
+    setIsometricoDraft('');
+    setLineaDraft('');
+    setHojaDraft('');
+    refocusBarcodeInput();
   };
 
-  const stockBadgeClass = !matchedMaster
-    ? ''
-    : matchedMaster.estadoStock === 'CON STOCK'
-      ? 'bg-green-100 text-green-900 border-green-300'
-      : matchedMaster.estadoStock === 'STOCK BAJO'
-        ? 'bg-yellow-100 text-amber-950 border-yellow-400'
-        : 'bg-red-100 text-red-900 border-red-300';
+  const totalUnits = useMemo(
+    () => cartItems.reduce((acc, item) => roundQty(acc + item.cantidad), 0),
+    [cartItems]
+  );
 
   return (
     <section
       aria-label="Despacho Rápido por Código / Pistola"
-      className="bg-white border-2 border-[#1e3a5f] rounded-md overflow-hidden shadow-xs"
+      className="bg-white/95 backdrop-blur-[1px] border border-cyan-700/30 rounded-lg overflow-visible shadow-md"
     >
-      <div className="bg-[#1e3a5f] text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ScanBarcode className="w-4 h-4 shrink-0 text-sky-200" />
-          <h2 className="text-xs sm:text-sm font-bold tracking-wide">
-            Despacho Rápido por Código / Pistola
-          </h2>
+      {/* Top Industrial Banner */}
+      <div className="bg-gradient-to-r from-[#0f2942] via-[#15395b] to-[#0f3454] text-white px-4 py-2.5 rounded-t-lg flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/40">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 rounded bg-cyan-500/20 border border-cyan-400/30">
+            <ScanBarcode className="w-4 h-4 text-cyan-300" />
+          </div>
+          <div>
+            <h2 className="text-xs sm:text-sm font-bold tracking-wide text-white">
+              Despacho Rápido por Código / Pistola
+            </h2>
+            <p className="text-[11px] text-cyan-100/85">
+              Completa el encabezado, escanea o haz clic para llenar el carrito y graba toda la salida junta
+            </p>
+          </div>
         </div>
-        <span className="text-[11px] text-slate-200">
-          Escanea código (MAT00001 / MAT-00001) · Normalización automática (&apos; → -)
-        </span>
+        {(dniDraft || isometricoDraft || lineaDraft || hojaDraft || cartItems.length > 0) && (
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Limpiar todo
+          </button>
+        )}
       </div>
 
-      <form onSubmit={handleSubmit} className="p-3.5 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
-          {/* 1. CÓDIGO (Pistola) */}
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="quick-barcode-code"
-              className="block text-[11px] font-bold text-[#1e3a5f] mb-1"
-            >
-              1. Código de Barras *
-            </label>
-            <div className="relative">
-              <ScanBarcode className="w-4 h-4 text-[#1e3a5f] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <div className="p-4 space-y-4">
+        {/* Bloque A: Encabezado Único del Despacho (4 inputs en fila) */}
+        <div className="bg-slate-50/90 border border-slate-200 rounded-md p-3.5 space-y-2.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#0f2942]">
+            Bloque A · Encabezado del Despacho (aplica a todo el carrito)
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-start">
+            {/* 1. DNI Trabajador + Nombre/Cargo autocompletado */}
+            <div className="sm:col-span-2 lg:col-span-5">
+              <label
+                htmlFor="batch-dni-trabajador"
+                className="block text-[11px] font-bold text-slate-700 mb-1"
+              >
+                DNI Trabajador *
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch">
+                <div className="relative sm:w-36 shrink-0">
+                  <input
+                    ref={dniInputRef}
+                    id="batch-dni-trabajador"
+                    type="text"
+                    maxLength={20}
+                    value={dniDraft}
+                    onChange={(e) => {
+                      const next = normalizeScannerSearch(e.target.value);
+                      setDniDraft(next);
+                      setFeedback(null);
+                      if (resolvedWorker && resolvedWorker.dni !== next.trim()) {
+                        setResolvedWorker(null);
+                      }
+                      setDniNotFound(null);
+                    }}
+                    onBlur={() => {
+                      if (dniDraft.trim()) {
+                        void verifyDni(dniDraft);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void verifyDni(dniDraft).then((w) => {
+                          if (w) isometricoInputRef.current?.focus();
+                        });
+                      }
+                    }}
+                    placeholder="Ej. 45891234"
+                    className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+                  />
+                  {checkingDni && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-700 absolute right-2 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  {resolvedWorker ? (
+                    <div className="h-9 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-950 flex items-center gap-1.5 text-xs">
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span className="font-bold truncate">{resolvedWorker.nombre}</span>
+                      <span className="text-emerald-700 font-medium truncate">
+                        · {resolvedWorker.cargo}
+                      </span>
+                    </div>
+                  ) : dniNotFound ? (
+                    <div className="min-h-[36px] px-2.5 py-1 rounded border border-amber-300 bg-amber-50 text-amber-950 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        DNI <strong>{dniNotFound}</strong> no hallado
+                      </span>
+                      {isAdmin && onOpenAddWorker && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAddWorker(dniNotFound)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-white bg-[#0f2942] hover:bg-[#163a5f] rounded cursor-pointer"
+                        >
+                          <UserPlus className="w-3 h-3" />
+                          Registrar
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="h-9 px-2.5 rounded border border-dashed border-slate-300 bg-white text-slate-400 flex items-center text-[11px] truncate">
+                      Nombre y Cargo al ingresar DNI...
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Isométrico */}
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="batch-isometrico"
+                className="block text-[11px] font-bold text-slate-700 mb-1"
+              >
+                Isométrico *
+              </label>
               <input
-                ref={codeInputRef}
-                id="quick-barcode-code"
+                ref={isometricoInputRef}
+                id="batch-isometrico"
                 type="text"
-                list="master-quick-codes-list"
-                value={codeDraft}
+                list="quick-isometricos-list"
+                value={isometricoDraft}
                 onChange={(e) => {
                   setFeedback(null);
-                  setCodeDraft(normalizeScannerSearch(e.target.value));
+                  setIsometricoDraft(normalizeScannerSearch(e.target.value));
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && matchedMaster) {
+                  if (e.key === 'Enter') {
                     e.preventDefault();
-                    qtyInputRef.current?.focus();
-                    qtyInputRef.current?.select();
+                    lineaInputRef.current?.focus();
                   }
                 }}
-                placeholder="Pistolear o escribir MAT00001..."
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono-tabular font-bold border-2 border-[#1e3a5f]/40 rounded focus:outline-none focus:border-[#1e3a5f] focus:ring-2 focus:ring-[#1e3a5f]/20 bg-sky-50/40"
+                placeholder="Ej. ISO-PG-1042"
+                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
               />
-              <datalist id="master-quick-codes-list">
-                {masterItems
-                  .filter((m) => Boolean(m.codigo))
-                  .map((m) => (
-                    <option
-                      key={m.key}
-                      value={m.codigo}
-                      label={`${m.descripcion} (Stock: ${formatQuantity(m.stockActual)} ${m.und})`}
-                    />
-                  ))}
+              <datalist id="quick-isometricos-list">
+                {distinctIsometricos.map((iso) => (
+                  <option key={iso} value={iso} />
+                ))}
               </datalist>
             </div>
-          </div>
 
-          {/* 2. Línea N° o Fila pendiente */}
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="quick-linea-n"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              2. Línea N° {pendingRowsForMaterial.length > 0 ? '/ Pendiente' : '*'}
-            </label>
-            <input
-              id="quick-linea-n"
-              type="text"
-              list="quick-lineas-list"
-              value={lineaDraft}
-              onChange={(e) => setLineaDraft(normalizeScannerSearch(e.target.value))}
-              placeholder='Ej. 2"-PG-1042-A1A'
-              className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-            />
-            <datalist id="quick-lineas-list">
-              {distinctLineas.map((linea) => (
-                <option key={linea} value={linea} />
-              ))}
-            </datalist>
-          </div>
-
-          {/* 3. Cantidad a Retirar */}
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="quick-cant-ret"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              3. Cantidad a Retirar *
-            </label>
-            <input
-              ref={qtyInputRef}
-              id="quick-cant-ret"
-              type="number"
-              step="any"
-              min="0.001"
-              value={cantDraft}
-              onChange={(e) => setCantDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !dniDraft.trim()) {
-                  e.preventDefault();
-                  dniInputRef.current?.focus();
-                  dniInputRef.current?.select();
-                }
-              }}
-              className="w-full px-2.5 py-1.5 text-xs text-right font-mono-tabular font-bold border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-            />
-          </div>
-
-          {/* 4. DNI Trabajador */}
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="quick-dni"
-              className="block text-[11px] font-semibold text-slate-700 mb-1"
-            >
-              4. DNI Trabajador
-            </label>
-            <div className="relative">
+            {/* 3. Línea N° */}
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="batch-linea-n"
+                className="block text-[11px] font-bold text-slate-700 mb-1"
+              >
+                Línea N° *
+              </label>
               <input
-                ref={dniInputRef}
-                id="quick-dni"
+                ref={lineaInputRef}
+                id="batch-linea-n"
+                type="text"
+                list="quick-lineas-list"
+                value={lineaDraft}
+                onChange={(e) => {
+                  setFeedback(null);
+                  setLineaDraft(normalizeScannerSearch(e.target.value));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    hojaInputRef.current?.focus();
+                  }
+                }}
+                placeholder='Ej. 2"-PG-1042-A1A'
+                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+              />
+              <datalist id="quick-lineas-list">
+                {distinctLineas.map((linea) => (
+                  <option key={linea} value={linea} />
+                ))}
+              </datalist>
+            </div>
+
+            {/* 4. N° de Hoja */}
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="batch-hoja"
+                className="block text-[11px] font-bold text-slate-700 mb-1"
+              >
+                N° de Hoja *
+              </label>
+              <input
+                ref={hojaInputRef}
+                id="batch-hoja"
                 type="text"
                 maxLength={20}
-                value={dniDraft}
+                value={hojaDraft}
                 onChange={(e) => {
-                  const next = normalizeScannerSearch(e.target.value);
-                  setDniDraft(next);
-                  if (resolvedWorker && resolvedWorker.dni !== next.trim()) {
-                    setResolvedWorker(null);
-                  }
-                  setDniNotFound(null);
-                }}
-                onBlur={() => {
-                  if (dniDraft.trim()) {
-                    void verifyDni(dniDraft);
-                  }
-                }}
-                placeholder="DNI..."
-                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-              />
-              {checkingDni && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1e3a5f] absolute right-2 top-1/2 -translate-y-1/2" />
-              )}
-            </div>
-          </div>
-
-          {/* 5. Submit */}
-          <div className="lg:col-span-2 flex items-center gap-1.5">
-            <button
-              type="submit"
-              disabled={submitting || !matchedMaster}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {submitting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <PackageCheck className="w-3.5 h-3.5" />
-              )}
-              Registrar Salida
-            </button>
-
-            {(lineaDraft || dniDraft || codeDraft) && (
-              <button
-                type="button"
-                title="Limpiar campos de despacho"
-                onClick={() => {
-                  setCodeDraft('');
-                  setSelectedPendingId('NEW');
-                  setLineaDraft('');
-                  setCantDraft('1');
-                  setDniDraft('');
-                  setResolvedWorker(null);
-                  setDniNotFound(null);
                   setFeedback(null);
-                  codeInputRef.current?.focus();
+                  setHojaDraft(normalizeScannerSearch(e.target.value));
                 }}
-                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-300 rounded transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    refocusBarcodeInput();
+                  }
+                }}
+                placeholder="Ej. 1 / 01"
+                className="w-full h-9 px-2.5 text-xs font-mono-tabular font-semibold bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-cyan-600 focus:border-cyan-600"
+              />
+            </div>
           </div>
         </div>
 
-        {/* Live Matched Material Preview from Master General */}
-        {codeDraft.trim() && (
-          <div
-            className={`rounded border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-3 ${
-              matchedMaster
-                ? 'bg-slate-50 border-slate-300 text-slate-900'
-                : 'bg-amber-50 border-amber-300 text-amber-950'
-            }`}
-          >
-            {matchedMaster ? (
-              <>
-                <div className="flex flex-wrap items-center gap-3 min-w-0 flex-1">
-                  <span className="font-mono-tabular font-bold text-[#1e3a5f] px-2 py-0.5 bg-sky-100 rounded border border-sky-200">
-                    {matchedMaster.codigo}
-                  </span>
-                  <div className="min-w-0">
-                    <span className="font-semibold text-slate-900">
-                      {matchedMaster.descripcion}
-                    </span>
-                    <span className="ml-2 text-[11px] font-mono-tabular text-slate-600">
-                      Und: <strong className="text-slate-900">{matchedMaster.und || 'UND'}</strong>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  <span className="text-xs text-slate-700">
-                    Stock Actual:{' '}
-                    <strong className="font-mono-tabular text-sm text-slate-950">
-                      {formatQuantity(matchedMaster.stockActual)}
-                    </strong>{' '}
-                    <span className="text-[11px] uppercase">{matchedMaster.und}</span>
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 text-[10px] font-bold rounded border ${stockBadgeClass}`}
-                  >
-                    {matchedMaster.estadoStock}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>
-                  El código <strong className="font-mono-tabular">{codeDraft}</strong> no
-                  figura en Master General (Stock). Verifica el código o registra primero su
-                  ingreso.
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Optional selector when pending isometric lines exist for this material */}
-        {matchedMaster && pendingRowsForMaterial.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2.5 bg-sky-50/70 border border-sky-200 rounded px-3 py-2 text-xs">
+        {/* Bloque B: Lector + Carrito Temporal */}
+        <div className="space-y-3">
+          <div ref={searchBoxContainerRef} className="relative">
             <label
-              htmlFor="quick-pending-row"
-              className="font-semibold text-[#1e3a5f] whitespace-nowrap"
+              htmlFor="quick-barcode-code"
+              className="block text-[11px] font-bold uppercase tracking-wider text-[#0f2942] mb-1"
             >
-              Fila pendiente en isométrico ({pendingRowsForMaterial.length}):
+              Bloque B · Lector de Código de Barras / Producto (Pistola o Clic Manual)
             </label>
-            <select
-              id="quick-pending-row"
-              value={selectedPendingId}
-              onChange={(e) => handleSelectPendingRow(e.target.value)}
-              className="flex-1 min-w-[240px] px-2.5 py-1 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-            >
-              <option value="NEW">+ Nueva salida directa (usar Línea N° escrita)</option>
-              {pendingRowsForMaterial.map((r) => {
-                const saldo = computeRestaSalir(r.cantidad_soli, r.cant_ret);
-                return (
-                  <option key={r.id} value={String(r.id)}>
-                    Línea {r.linea_n} · Hoja {r.hoja || '-'} · Item {r.item_marl || '-'} (Soli:{' '}
-                    {formatQuantity(r.cantidad_soli)} · Saldo por salir:{' '}
-                    {formatQuantity(saldo)} {r.unidad})
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <ScanBarcode className="w-4 h-4 text-cyan-700 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={codeInputRef}
+                  id="quick-barcode-code"
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  value={codeDraft}
+                  onFocus={() => setDropdownOpen(true)}
+                  onClick={() => setDropdownOpen(true)}
+                  onChange={(e) => {
+                    setCodeDraft(normalizeScannerSearch(e.target.value));
+                    setDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setDropdownOpen(true);
+                      setHighlightedIdx((prev) =>
+                        suggestions.length === 0 ? 0 : (prev + 1) % suggestions.length
+                      );
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setDropdownOpen(true);
+                      setHighlightedIdx((prev) =>
+                        suggestions.length === 0
+                          ? 0
+                          : (prev - 1 + suggestions.length) % suggestions.length
+                      );
+                    } else if (e.key === 'Escape') {
+                      setDropdownOpen(false);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleScanOrEnter(codeDraft);
+                    }
+                  }}
+                  placeholder="Pistolear código (MAT00001) o escribir nombre para hacer clic..."
+                  className="w-full h-10 pl-9 pr-9 text-xs sm:text-sm font-mono-tabular font-bold border-2 border-cyan-700/50 rounded-md focus:outline-none focus:border-cyan-600 focus:ring-2 focus:ring-cyan-500/25 bg-cyan-50/35 text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  aria-label="Desplegar productos del Master General"
+                  onClick={() => {
+                    setDropdownOpen((prev) => !prev);
+                    refocusBarcodeInput();
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-[#0f2942] cursor-pointer"
+                >
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-150 ${
+                      dropdownOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-        {/* Resolved Worker & Dispatch Feedback */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {resolvedWorker && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
-                <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
-                <strong>{resolvedWorker.nombre}</strong>
-                <span className="text-emerald-700">({resolvedWorker.cargo})</span>
-              </span>
-            )}
-            {dniNotFound && (
-              <span className="inline-flex items-center gap-2 text-amber-900 bg-amber-50 border border-amber-300 px-2.5 py-1 rounded">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
-                <span>
-                  DNI <strong className="font-mono-tabular">{dniNotFound}</strong> no
-                  registrado en trabajadores.
-                </span>
-                {isAdmin && onOpenAddWorker && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAddWorker(dniNotFound)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded cursor-pointer"
-                  >
-                    <UserPlus className="w-3 h-3" />
-                    Registrar
-                  </button>
+                {/* Interactive Dropdown for Manual Click Selection */}
+                {dropdownOpen && isConfigured && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-300 rounded-md shadow-xl max-h-64 overflow-y-auto">
+                    {suggestions.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-500">
+                        {masterItems.length === 0
+                          ? 'Aún no hay productos en Master General (Stock).'
+                          : `Sin coincidencias en Master General para "${codeDraft}".`}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600 flex justify-between">
+                          <span>Master General · Haz clic para agregar al carrito</span>
+                          <span>{suggestions.length} mostrados</span>
+                        </div>
+                        {suggestions.map((item, idx) => {
+                          const alreadyInCart = inCartQtyByKey.get(item.normalizedDesc) ?? 0;
+                          const remainingAfterCart = roundQty(
+                            item.stockActual - alreadyInCart
+                          );
+                          const isActive = idx === highlightedIdx;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                addMasterItemToCart(item);
+                              }}
+                              onMouseEnter={() => setHighlightedIdx(idx)}
+                              className={`w-full px-3 py-2 text-left border-b border-slate-100 last:border-b-0 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                                isActive ? 'bg-cyan-50' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                                <span className="font-mono-tabular font-bold text-xs text-[#0f2942] bg-sky-100 px-2 py-0.5 rounded shrink-0">
+                                  {item.codigo || 'S/C'}
+                                </span>
+                                <span className="text-xs font-medium text-slate-900 truncate">
+                                  {item.descripcion}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-mono-tabular">
+                                <span className="text-slate-500 uppercase">
+                                  {item.und || 'UND'}
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    remainingAfterCart <= 0
+                                      ? 'text-red-700'
+                                      : 'text-emerald-800'
+                                  }`}
+                                >
+                                  Stock: {formatQuantity(remainingAfterCart)}
+                                </span>
+                                <Plus className="w-3.5 h-3.5 text-cyan-700" />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
                 )}
-              </span>
-            )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleScanOrEnter(codeDraft)}
+                disabled={!codeDraft.trim() || !isConfigured}
+                className="inline-flex items-center justify-center gap-1.5 px-4 h-10 text-xs font-bold text-white bg-cyan-700 hover:bg-cyan-600 disabled:opacity-45 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Agregar al Carrito
+              </button>
+            </div>
           </div>
 
+          {/* Inline Feedback */}
           {feedback && (
             <div
               role="status"
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border text-xs font-medium ${
+              className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium ${
                 feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   : 'bg-red-50 border-red-300 text-red-900'
               }`}
             >
               {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
               ) : (
-                <AlertTriangle className="w-3.5 h-3.5 text-red-700 shrink-0" />
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
               )}
               <span>{feedback.text}</span>
             </div>
           )}
+
+          {/* Tabla Siempre Visible "Carrito de Salida" */}
+          <div className="border border-slate-300 rounded-md overflow-hidden shadow-xs bg-white">
+            <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShoppingCart className="w-4 h-4 text-[#0f2942]" />
+                <span className="text-xs font-bold text-[#0f2942]">
+                  Carrito de Salida
+                </span>
+                <span className="text-xs text-slate-600 font-mono-tabular">
+                  ({cartItems.length} {cartItems.length === 1 ? 'ítem' : 'ítems'} ·{' '}
+                  {formatQuantity(totalUnits)} unidades)
+                </span>
+              </div>
+              {cartItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCartItems([]);
+                    setQtyInputs({});
+                    refocusBarcodeInput();
+                  }}
+                  className="text-[11px] font-semibold text-red-700 hover:text-red-900 hover:underline cursor-pointer"
+                >
+                  Vaciar carrito
+                </button>
+              )}
+            </div>
+
+            <div className="overflow-x-auto max-h-64">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-[#0f2942] text-white sticky top-0 z-10">
+                  <tr>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold whitespace-nowrap w-32">
+                      Código
+                    </th>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold">
+                      Descripción
+                    </th>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-20">
+                      Unidad
+                    </th>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2 text-[11px] font-semibold text-right whitespace-nowrap w-36">
+                      Cantidad
+                    </th>
+                    <th className="px-2 py-2 text-[11px] font-semibold text-center whitespace-nowrap w-16">
+                      Eliminar
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cartItems.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="px-4 py-6 text-center text-xs text-slate-500 bg-white"
+                      >
+                        El Carrito de Salida está vacío. Escanea un código con la pistola o
+                        selecciona un producto arriba para agregarlo sin grabar aún en Supabase.
+                      </td>
+                    </tr>
+                  ) : (
+                    cartItems.map((item) => {
+                      const exceedsStock = item.cantidad > item.stockDisponible;
+                      return (
+                        <tr
+                          key={item.key}
+                          className="border-b border-slate-200 last:border-b-0 bg-white hover:bg-cyan-50/60 transition-colors duration-150"
+                        >
+                          <td className="border-r border-slate-200 px-2.5 py-1.5 font-mono-tabular font-bold text-[#0f2942] whitespace-nowrap">
+                            {item.codigo}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1.5 text-slate-900">
+                            <div className="font-medium leading-snug">{item.descripcion}</div>
+                            <div className="text-[10px] text-slate-500 font-mono-tabular mt-0.5">
+                              Cat: {item.categoria} · Stock disp.:{' '}
+                              <span
+                                className={
+                                  exceedsStock
+                                    ? 'text-red-700 font-bold'
+                                    : 'text-emerald-800 font-semibold'
+                                }
+                              >
+                                {formatQuantity(item.stockDisponible)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1.5 text-center font-mono-tabular uppercase font-semibold text-slate-700 whitespace-nowrap">
+                            {item.unidad}
+                          </td>
+                          <td className="border-r border-slate-200 p-1">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0.001"
+                              aria-label={`Cantidad a retirar de ${item.codigo}`}
+                              value={qtyInputs[item.key] ?? formatQuantity(item.cantidad)}
+                              onChange={(e) => handleChangeItemQty(item.key, e.target.value)}
+                              onBlur={() => handleBlurItemQty(item.key)}
+                              className={`w-full h-7 px-2 text-right font-mono-tabular text-xs font-bold rounded border focus:outline-none focus:ring-2 ${
+                                exceedsStock
+                                  ? 'border-red-500 bg-red-50 text-red-900 focus:ring-red-500'
+                                  : 'border-slate-300 bg-white text-slate-950 focus:ring-cyan-600'
+                              }`}
+                            />
+                          </td>
+                          <td className="px-2 py-1 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCartItem(item.key)}
+                              title="Eliminar ítem del carrito"
+                              aria-label={`Eliminar ${item.codigo} del carrito`}
+                              className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Botón Único de Guardado */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <p className="text-[11px] text-slate-600">
+              Al grabar se guardan todos los ítems en Supabase con fecha/hora exacta y se
+              descuenta el stock en <strong className="text-[#0f2942]">MASTER GENERAL</strong>.
+            </p>
+
+            <button
+              type="button"
+              disabled={submitting || !isConfigured || cartItems.length === 0}
+              onClick={() => {
+                void handleSubmitBatch();
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 rounded-md shadow-sm transition-all duration-150 whitespace-nowrap cursor-pointer"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <PackageCheck className="w-4 h-4" />
+              )}
+              Grabar Salida Completa ({cartItems.length}{' '}
+              {cartItems.length === 1 ? 'ítem' : 'ítems'})
+            </button>
+          </div>
         </div>
-      </form>
+      </div>
     </section>
   );
 };
