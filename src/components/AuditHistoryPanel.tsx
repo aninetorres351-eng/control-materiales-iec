@@ -39,6 +39,56 @@ function getMovementBadgeStyle(tipo: string): string {
   return 'bg-slate-100 text-slate-800 border-slate-300';
 }
 
+const LIMA_AUDIT_FORMATTER = new Intl.DateTimeFormat('es-PE', {
+  timeZone: 'America/Lima',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function formatAuditFechaHoraLima(value?: string | null): {
+  ymd: string;
+  ddmmyyyy: string;
+  hms: string;
+} {
+  const raw = (value ?? '').trim();
+  if (!raw) {
+    return { ymd: '', ddmmyyyy: '', hms: '' };
+  }
+
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    const fallback = parseDispatchDateTime(raw);
+    return {
+      ymd: fallback.ymd,
+      ddmmyyyy: fallback.ddmmyyyy,
+      hms: fallback.hms,
+    };
+  }
+
+  const parts = LIMA_AUDIT_FORMATTER.formatToParts(date);
+  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+
+  const year = getPart('year');
+  const month = getPart('month').padStart(2, '0');
+  const day = getPart('day').padStart(2, '0');
+  const rawHour = getPart('hour').padStart(2, '0');
+  const hour = rawHour === '24' ? '00' : rawHour;
+  const minute = getPart('minute').padStart(2, '0');
+  const second = getPart('second').padStart(2, '0');
+
+  return {
+    ymd: `${year}-${month}-${day}`,
+    ddmmyyyy: `${day}/${month}/${year}`,
+    hms: `${hour}:${minute}:${second}`,
+  };
+}
+
 export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
   logs,
   loading,
@@ -87,7 +137,7 @@ export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
         if (!nameMatch && !mailMatch) return false;
       }
       if (qDate) {
-        const parsed = parseDispatchDateTime(entry.fecha_hora);
+        const parsed = formatAuditFechaHoraLima(entry.fecha_hora);
         if (parsed.ymd !== qDate) return false;
       }
       if (qDet) {
@@ -360,7 +410,7 @@ export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
                 </tr>
               ) : (
                 filteredLogs.map((entry) => {
-                  const parsed = parseDispatchDateTime(entry.fecha_hora);
+                  const parsed = formatAuditFechaHoraLima(entry.fecha_hora);
                   return (
                     <tr
                       key={entry.id}
