@@ -1499,7 +1499,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                     ) : (
                       <Tablet className="w-3.5 h-3.5 text-cyan-300" />
                     )}
-                    Iniciar Captura Topaz
+                    Activar Lector Topaz
                   </button>
 
                   <div className="grid grid-cols-2 gap-2">
