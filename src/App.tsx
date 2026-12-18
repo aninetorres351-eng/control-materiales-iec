@@ -347,7 +347,7 @@ export function App() {
       supabase
         .from('materiales_isometrico')
         .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
         )
         .order('created_at', { ascending: false })
         .order('id', { ascending: false }),
@@ -372,10 +372,20 @@ export function App() {
       matRes = (await supabase
         .from('materiales_isometrico')
         .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
         )
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })) as typeof matInitial;
+
+      if (matRes.error && isSchemaMissingError(matRes.error)) {
+        matRes = (await supabase
+          .from('materiales_isometrico')
+          .select(
+            'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+          )
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })) as typeof matInitial;
+      }
     }
 
     let ingRes = ingInitial;
@@ -415,6 +425,8 @@ export function App() {
         estado: item.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR',
         usuario_registro: item.usuario_registro ?? '',
         tipo_movimiento: item.tipo_movimiento ?? '',
+        firma_recepcion: item.firma_recepcion ?? '',
+        firma_timestamp: item.firma_timestamp ?? '',
       }));
       setMaterials(normalizedMat);
     }
@@ -1213,26 +1225,42 @@ export function App() {
       estado: 'RETIRADO' as EstadoMaterial,
       usuario_registro: userDisplay,
       tipo_movimiento: tipoMov,
+      firma_recepcion: req.firma.imageBase64,
+      firma_timestamp: req.firma.timestampIso,
     }));
 
     let insertRes = await supabase
       .from('materiales_isometrico')
       .insert(rowsToInsert)
       .select(
-        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
+        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
       );
 
+    let signatureColumnsMissing = false;
     if (insertRes.error && isSchemaMissingError(insertRes.error)) {
       setMissingAuditSchema(true);
-      const fallbackRows = rowsToInsert.map(
-        ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+      signatureColumnsMissing = true;
+      const withoutSigRows = rowsToInsert.map(
+        ({ firma_recepcion: _f, firma_timestamp: _ft, ...rest }) => rest
       );
       insertRes = (await supabase
         .from('materiales_isometrico')
-        .insert(fallbackRows)
+        .insert(withoutSigRows)
         .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
         )) as typeof insertRes;
+
+      if (insertRes.error && isSchemaMissingError(insertRes.error)) {
+        const fallbackRows = withoutSigRows.map(
+          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+        );
+        insertRes = (await supabase
+          .from('materiales_isometrico')
+          .insert(fallbackRows)
+          .select(
+            'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+          )) as typeof insertRes;
+      }
     }
 
     if (insertRes.error) {
@@ -1261,6 +1289,8 @@ export function App() {
         estado: (inserted.estado === 'RETIRADO' ? 'RETIRADO' : 'POR RETIRAR') as EstadoMaterial,
         usuario_registro: inserted.usuario_registro || userDisplay,
         tipo_movimiento: inserted.tipo_movimiento || tipoMov,
+        firma_recepcion: inserted.firma_recepcion || req.firma.imageBase64,
+        firma_timestamp: inserted.firma_timestamp || req.firma.timestampIso,
       })
     );
 
@@ -1274,7 +1304,7 @@ export function App() {
           item.cantidad
         )} ${item.unidad} · Línea: ${cleanLinea} · Hoja: ${cleanHoja} · Trabajador: ${
           req.worker.nombre
-        } (DNI ${req.worker.dni})`,
+        } (DNI ${req.worker.dni}) · Firma recepción: ${req.firma.timestampDisplay}`,
       }))
     );
 
@@ -1282,7 +1312,11 @@ export function App() {
       ok: true,
       message: `Salida grabada: ${insertedRows.length} ${
         insertedRows.length === 1 ? 'ítem guardado' : 'ítems guardados'
-      } para ${req.worker.nombre} · Línea ${cleanLinea} · Hoja ${cleanHoja} (${fechaActual}).`,
+      } para ${req.worker.nombre} · Línea ${cleanLinea} · Hoja ${cleanHoja} · Firma ${req.firma.timestampDisplay}${
+        signatureColumnsMissing
+          ? ' (ejecuta el SQL actualizado en Configurar Supabase para guardar la columna firma_recepcion en BD)'
+          : ''
+      }.`,
     };
   };
 

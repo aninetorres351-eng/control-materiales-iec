@@ -169,10 +169,12 @@ CREATE POLICY "Admin elimina perfiles" ON public.perfiles
   FOR DELETE TO authenticated
   USING ((auth.jwt() ->> 'email') = 'ltorresvargas41@gmail.com');`;
 
-export const AUDITORIA_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para habilitar trazabilidad y auditoría completa
+export const AUDITORIA_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para habilitar trazabilidad, firma Topaz y auditoría completa
 ALTER TABLE public.materiales_isometrico
   ADD COLUMN IF NOT EXISTS usuario_registro TEXT NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS tipo_movimiento TEXT NOT NULL DEFAULT '';
+  ADD COLUMN IF NOT EXISTS tipo_movimiento TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS firma_recepcion TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS firma_timestamp TEXT NOT NULL DEFAULT '';
 
 ALTER TABLE public.ingresos_almacen
   ADD COLUMN IF NOT EXISTS usuario_registro TEXT NOT NULL DEFAULT '',
@@ -230,6 +232,8 @@ CREATE TABLE IF NOT EXISTS public.materiales_isometrico (
   estado TEXT NOT NULL DEFAULT 'POR RETIRAR' CHECK (estado IN ('POR RETIRAR', 'RETIRADO')),
   usuario_registro TEXT NOT NULL DEFAULT '',
   tipo_movimiento TEXT NOT NULL DEFAULT '',
+  firma_recepcion TEXT NOT NULL DEFAULT '',
+  firma_timestamp TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

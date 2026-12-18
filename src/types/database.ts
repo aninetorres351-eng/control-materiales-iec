@@ -48,6 +48,8 @@ export interface MaterialIsometrico {
   estado: EstadoMaterial;
   usuario_registro: string;
   tipo_movimiento: string;
+  firma_recepcion?: string;
+  firma_timestamp?: string;
   created_at?: string;
 }
 
