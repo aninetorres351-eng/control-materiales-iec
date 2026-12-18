@@ -1,9 +1,10 @@
-const CACHE_NAME = 'iec-malvinas-pwa-v16';
+const CACHE_NAME = 'iec-malvinas-pwa-v18';
 const CORE_ASSETS = [
   '/manifest.json',
   '/icon-512.png',
   '/icon-192.png',
   '/sepcon-logo.png',
+  '/SigWebTablet.js',
 ];
 
 self.addEventListener('install', (event) => {

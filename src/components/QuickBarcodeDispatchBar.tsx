@@ -20,10 +20,13 @@ import {
 import {
   clearSignatureCanvas,
   detectTopazSigWeb,
+  drawImageDataUrlOntoCanvas,
   stampSignatureCanvas,
   startTopazPadSession,
   type ConfirmedSignatureData,
+  type SigWebProbeResult,
   type TopazSessionController,
+  type TopazStrokeStatus,
 } from '../lib/topazSigWeb';
 import type {
   MasterStockItem,
@@ -125,6 +128,15 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     'idle' | 'probing' | 'topaz-active' | 'fallback-canvas' | 'accepted'
   >('idle');
   const [sigWebVersion, setSigWebVersion] = useState<string | null>(null);
+  const [sigWebDiagnostic, setSigWebDiagnostic] =
+    useState<SigWebProbeResult | null>(null);
+  const [sigWebRuntimeError, setSigWebRuntimeError] = useState<string | null>(
+    null
+  );
+  const [livePadMetrics, setLivePadMetrics] = useState<TopazStrokeStatus>({
+    strokes: 0,
+    points: 0,
+  });
   const [hasSignatureInk, setHasSignatureInk] = useState(false);
   const [confirmedSignature, setConfirmedSignature] =
     useState<ConfirmedSignatureData | null>(null);
@@ -373,6 +385,9 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     if (!canvas) return;
 
     setSignatureNotice(null);
+    setSigWebDiagnostic(null);
+    setSigWebRuntimeError(null);
+    setLivePadMetrics({ strokes: 0, points: 0 });
     setConfirmedSignature(null);
     await stopTopazIfActive();
     clearSignatureCanvas(canvas);
@@ -381,33 +396,66 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
 
     const probe = await detectTopazSigWeb();
     if (probe.available) {
+      let runtimeFailureMessage: string | null = null;
       const session = await startTopazPadSession({
         canvas,
         probe,
-        onLivePadActivity: (pts) => {
-          if (pts > 0) {
+        onLivePadActivity: (metrics) => {
+          setLivePadMetrics(metrics);
+          if (metrics.strokes > 0 || metrics.points > 0) {
             setHasSignatureInk(true);
           }
+        },
+        onSessionError: (errMsg) => {
+          runtimeFailureMessage = errMsg;
+          setSigWebRuntimeError(errMsg);
+          setSignatureMode('fallback-canvas');
+          setSignatureNotice({
+            type: 'error',
+            text: `Error de conexión o permiso durante la captura Topaz SigWeb: ${errMsg}. El respaldo con mouse / pantalla táctil sigue activo.`,
+          });
         },
       });
 
       if (session) {
         topazSessionRef.current = session;
         setSigWebVersion(probe.version || 'SigWeb');
+        setSigWebDiagnostic(probe);
         setSignatureMode('topaz-active');
         setSignatureNotice({
           type: 'info',
-          text: `Pad Topaz SigWeb activo (${probe.version || 'conectado'}). Solicita al trabajador firmar en el dispositivo o usa mouse/pantalla táctil.`,
+          text: `Pad Topaz SigWeb activo (${probe.version || 'conectado'}${
+            probe.baseUrl ? ` · ${probe.baseUrl}` : ''
+          }). Firma en el dispositivo físico para ver los trazos en tiempo real.`,
         });
         return;
       }
+
+      setSigWebVersion(null);
+      setSigWebDiagnostic(probe);
+      setSigWebRuntimeError(
+        runtimeFailureMessage ||
+          'El servicio SigWeb respondió, pero no se pudo activar SetTabletState(1, ctx, 50) en el lector físico.'
+      );
+      setSignatureMode('fallback-canvas');
+      setSignatureNotice({
+        type: 'error',
+        text:
+          runtimeFailureMessage ||
+          'SigWeb respondió, pero no se pudo inicializar el lector físico Topaz. Verifica que el pad esté conectado por USB. Puedes firmar con el mouse o pantalla táctil.',
+      });
+      return;
     }
 
     setSigWebVersion(null);
+    setSigWebDiagnostic(probe);
     setSignatureMode('fallback-canvas');
     setSignatureNotice({
-      type: 'info',
-      text: 'Servicio Topaz SigWeb no detectado en este navegador. Respaldo táctil / mouse activado: firma directamente dentro del recuadro.',
+      type: 'error',
+      text: `${probe.errorTitle || 'Error de conexión o permiso con SigWeb'}: ${
+        probe.errorDetail ||
+        'No se detectó el servicio SigWeb en https://localhost:47290/SigWeb/ ni http://localhost:47289/SigWeb/.'
+      } Respaldo con mouse / pantalla táctil activado.`,
     });
   };
 
@@ -418,7 +466,10 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     }
     clearSignatureCanvas(signatureCanvasRef.current);
     setHasSignatureInk(false);
+    setLivePadMetrics({ strokes: 0, points: 0 });
     setConfirmedSignature(null);
+    setSigWebDiagnostic(null);
+    setSigWebRuntimeError(null);
     setSignatureMode('idle');
     setSignatureNotice(null);
   };
@@ -427,31 +478,21 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     const canvas = signatureCanvasRef.current;
     if (!canvas) return;
 
-    let topazPoints = 0;
-    if (topazSessionRef.current) {
-      topazPoints = await topazSessionRef.current.getPointCount();
-      if (topazPoints > 0) {
-        const padDataUrl = await topazSessionRef.current.getImageBase64();
-        if (padDataUrl) {
-          await new Promise<void>((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              const ctx = canvas.getContext('2d');
-              if (ctx) {
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              }
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = padDataUrl;
-          });
-        }
+    const activeSession = topazSessionRef.current;
+    let topazStrokes = livePadMetrics.strokes;
+    let topazPoints = livePadMetrics.points;
+    let preStopDataUrl: string | null = null;
+
+    if (activeSession) {
+      const metrics = await activeSession.getMetrics();
+      topazStrokes = Math.max(topazStrokes, metrics.strokes);
+      topazPoints = Math.max(topazPoints, metrics.points);
+      if (topazStrokes > 0 || topazPoints > 0) {
+        preStopDataUrl = await activeSession.getImageBase64();
       }
     }
 
-    if (!hasSignatureInk && topazPoints <= 0) {
+    if (!hasSignatureInk && topazStrokes <= 0 && topazPoints <= 0) {
       setSignatureNotice({
         type: 'error',
         text: 'Traza primero la firma en el pad Topaz o con el mouse / pantalla táctil antes de aceptarla.',
@@ -483,7 +524,17 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       return;
     }
 
-    await stopTopazIfActive();
+    // Detener el pad Topaz (SetTabletState/0) y obtener la imagen final centrada (SetJustifyMode/5)
+    if (activeSession) {
+      await activeSession.stop();
+      topazSessionRef.current = null;
+
+      const postStopDataUrl = await activeSession.getImageBase64();
+      const finalPadImage = postStopDataUrl || preStopDataUrl;
+      if (finalPadImage) {
+        await drawImageDataUrlOntoCanvas(canvas, finalPadImage);
+      }
+    }
 
     const stamped = stampSignatureCanvas({
       canvas,
@@ -726,6 +777,8 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     clearSignatureCanvas(signatureCanvasRef.current);
     setHasSignatureInk(false);
     setConfirmedSignature(null);
+    setSigWebDiagnostic(null);
+    setSigWebRuntimeError(null);
     setSignatureMode('idle');
     setSignatureNotice(null);
     setFlashState('idle');
@@ -873,6 +926,8 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     clearSignatureCanvas(signatureCanvasRef.current);
     setHasSignatureInk(false);
     setConfirmedSignature(null);
+    setSigWebDiagnostic(null);
+    setSigWebRuntimeError(null);
     setSignatureMode('idle');
     setSignatureNotice(null);
     setPendingConfirm(null);
@@ -1438,7 +1493,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                   {signatureMode === 'accepted' && confirmedSignature
                     ? `Firma aceptada · ${confirmedSignature.timestampDisplay}`
                     : signatureMode === 'topaz-active'
-                      ? `Pad Topaz SigWeb activo${sigWebVersion ? ` (${sigWebVersion})` : ''}`
+                      ? `Pad Topaz activo${sigWebVersion ? ` (${sigWebVersion})` : ''} · Trazos: ${livePadMetrics.strokes} · Puntos: ${livePadMetrics.points}`
                       : signatureMode === 'fallback-canvas'
                         ? 'Modo mouse / pantalla táctil activo'
                         : signatureMode === 'probing'
@@ -1461,14 +1516,14 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                   >
                     <canvas
                       ref={signatureCanvasRef}
-                      width={560}
-                      height={180}
+                      width={640}
+                      height={210}
                       onPointerDown={handleCanvasPointerDown}
                       onPointerMove={handleCanvasPointerMove}
                       onPointerUp={handleCanvasPointerUp}
                       onPointerCancel={handleCanvasPointerUp}
                       aria-label="Área de firma de recepción Topaz o táctil"
-                      className={`w-full h-[170px] sm:h-[180px] block touch-none select-none ${
+                      className={`w-full h-[190px] sm:h-[210px] block touch-none select-none ${
                         confirmedSignature ? 'cursor-default' : 'cursor-crosshair'
                       }`}
                     />
@@ -1539,7 +1594,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
               {signatureNotice && (
                 <div
                   role="status"
-                  className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium ${
+                  className={`flex items-start gap-2 px-3 py-2 rounded-md border text-xs font-medium ${
                     signatureNotice.type === 'success'
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                       : signatureNotice.type === 'error'
@@ -1548,13 +1603,46 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                   }`}
                 >
                   {signatureNotice.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   ) : signatureNotice.type === 'error' ? (
-                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
                   ) : (
-                    <Tablet className="w-4 h-4 text-sky-700 shrink-0" />
+                    <Tablet className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
                   )}
                   <span>{signatureNotice.text}</span>
+                </div>
+              )}
+
+              {((sigWebDiagnostic && !sigWebDiagnostic.available) || sigWebRuntimeError) && (
+                <div
+                  role="alert"
+                  className="bg-amber-50/90 border border-amber-300 rounded-md px-3 py-2.5 text-[11px] text-amber-950 space-y-1.5"
+                >
+                  <div className="font-bold text-amber-900">
+                    Detalle de diagnóstico SigWeb (puertos 47290 / 47289):
+                  </div>
+                  {sigWebRuntimeError && (
+                    <div className="font-mono-tabular text-red-800">
+                      • Sesión activa: {sigWebRuntimeError}
+                    </div>
+                  )}
+                  {sigWebDiagnostic?.attempts.map((attempt) => (
+                    <div
+                      key={attempt.endpoint}
+                      className="font-mono-tabular text-[11px] text-amber-950/90"
+                    >
+                      • <span className="font-semibold">{attempt.endpoint}</span>:{' '}
+                      {attempt.detail}
+                    </div>
+                  ))}
+                  <div className="text-[11px] text-amber-900 pt-0.5">
+                    Nota: Si usas Topaz SigWeb en Windows, verifica que el servicio esté iniciado,
+                    autoriza el acceso a red local en el navegador y confía en el certificado local de{' '}
+                    <span className="font-mono-tabular font-semibold">
+                      https://localhost:47290/SigWeb/SigWebVersion
+                    </span>
+                    . Mientras tanto puedes firmar directamente con el mouse o pantalla táctil.
+                  </div>
                 </div>
               )}
             </div>
