@@ -18,16 +18,17 @@ import {
   UserPlus,
 } from 'lucide-react';
 import {
+  SIGPLUS_CANVAS_HEIGHT,
+  SIGPLUS_CANVAS_WIDTH,
   clearSignatureCanvas,
-  detectTopazSigWeb,
-  drawImageDataUrlOntoCanvas,
+  isSigPlusExtLiteInstalled,
+  normalizePngBase64,
   stampSignatureCanvas,
-  startTopazPadSession,
+  stampSignatureDataUrl,
+  startSigPlusExtLiteCapture,
   type ConfirmedSignatureData,
-  type SigWebProbeResult,
-  type TopazSessionController,
-  type TopazStrokeStatus,
-} from '../lib/topazSigWeb';
+  type SigPlusExtLiteSession,
+} from '../lib/topazSigPlusExtLite';
 import type {
   MasterStockItem,
   MaterialIsometrico,
@@ -119,25 +120,15 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   const [cartItems, setCartItems] = useState<QuickCartItem[]>([]);
   const [qtyInputs, setQtyInputs] = useState<Record<string, string>>({});
 
-  // 4. Bloque C: Conformidad y Firma de Recepción (Topaz SigWeb + Respaldo Mouse/Táctil)
-  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const topazSessionRef = useRef<TopazSessionController | null>(null);
+  // 4. Bloque C: Conformidad y Firma de Recepción (Topaz SigPlusExtLite + Respaldo Mouse/Táctil)
+  const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const extSessionRef = useRef<SigPlusExtLiteSession | null>(null);
   const isDrawingRef = useRef(false);
   const lastDrawPointRef = useRef<{ x: number; y: number } | null>(null);
-  const [signatureMode, setSignatureMode] = useState<
-    'idle' | 'probing' | 'topaz-active' | 'fallback-canvas' | 'accepted'
+  const [sigMode, setSigMode] = useState<
+    'idle' | 'waiting-extension' | 'fallback-canvas' | 'accepted'
   >('idle');
-  const [sigWebVersion, setSigWebVersion] = useState<string | null>(null);
-  const [sigWebDiagnostic, setSigWebDiagnostic] =
-    useState<SigWebProbeResult | null>(null);
-  const [sigWebRuntimeError, setSigWebRuntimeError] = useState<string | null>(
-    null
-  );
-  const [livePadMetrics, setLivePadMetrics] = useState<TopazStrokeStatus>({
-    strokes: 0,
-    points: 0,
-  });
-  const [hasSignatureInk, setHasSignatureInk] = useState(false);
+  const [hasFallbackInk, setHasFallbackInk] = useState(false);
   const [confirmedSignature, setConfirmedSignature] =
     useState<ConfirmedSignatureData | null>(null);
   const [signatureNotice, setSignatureNotice] = useState<{
@@ -169,7 +160,6 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
   };
 
   useEffect(() => {
-    clearSignatureCanvas(signatureCanvasRef.current);
     const timer = window.setTimeout(() => {
       codeInputRef.current?.focus();
     }, 60);
@@ -181,9 +171,9 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       if (autoScanTimerRef.current !== null) {
         window.clearTimeout(autoScanTimerRef.current);
       }
-      if (topazSessionRef.current) {
-        void topazSessionRef.current.stop();
-        topazSessionRef.current = null;
+      if (extSessionRef.current) {
+        extSessionRef.current.cancel();
+        extSessionRef.current = null;
       }
     };
   }, []);
@@ -283,25 +273,30 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     const currentDni = dniDraft.trim();
     if (currentDni !== confirmedSignature.dni) {
       setConfirmedSignature(null);
-      setSignatureMode('idle');
-      setHasSignatureInk(false);
-      clearSignatureCanvas(signatureCanvasRef.current);
+      setSigMode('idle');
       setSignatureNotice({
         type: 'info',
-        text: 'Se modificó el DNI del trabajador en el Bloque A. Captura y acepta nuevamente la firma.',
+        text: 'Se modificó el DNI del trabajador en el Bloque A. Captura nuevamente la firma.',
       });
     }
   }, [dniDraft, confirmedSignature]);
 
-  const stopTopazIfActive = async () => {
-    if (topazSessionRef.current) {
-      await topazSessionRef.current.stop();
-      topazSessionRef.current = null;
+  // Inicializar en blanco cuando se muestra el lienzo de respaldo inline
+  useEffect(() => {
+    if (sigMode === 'fallback-canvas') {
+      clearSignatureCanvas(fallbackCanvasRef.current);
+    }
+  }, [sigMode]);
+
+  const cancelExtSessionIfActive = () => {
+    if (extSessionRef.current) {
+      extSessionRef.current.cancel();
+      extSessionRef.current = null;
     }
   };
 
-  const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = signatureCanvasRef.current;
+  const getFallbackCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = fallbackCanvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / (rect.width || 1);
@@ -312,9 +307,11 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     };
   };
 
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (confirmedSignature || submitting) return;
-    const canvas = signatureCanvasRef.current;
+  const handleFallbackPointerDown = (
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
+    if (submitting) return;
+    const canvas = fallbackCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
@@ -325,35 +322,34 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       // No-op if unsupported
     }
 
-    const pt = getCanvasPoint(e);
+    const pt = getFallbackCanvasPoint(e);
     isDrawingRef.current = true;
     lastDrawPointRef.current = pt;
 
     ctx.save();
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 1.2, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, 1.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    setHasSignatureInk(true);
-    if (signatureMode === 'idle') {
-      setSignatureMode('fallback-canvas');
-    }
+    setHasFallbackInk(true);
     if (signatureNotice?.type === 'error') {
       setSignatureNotice(null);
     }
   };
 
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawingRef.current || confirmedSignature) return;
-    const canvas = signatureCanvasRef.current;
+  const handleFallbackPointerMove = (
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
+    if (!isDrawingRef.current) return;
+    const canvas = fallbackCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     const prev = lastDrawPointRef.current;
     if (!canvas || !ctx || !prev) return;
 
     e.preventDefault();
-    const next = getCanvasPoint(e);
+    const next = getFallbackCanvasPoint(e);
 
     ctx.save();
     ctx.strokeStyle = '#0f172a';
@@ -369,188 +365,212 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     lastDrawPointRef.current = next;
   };
 
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handleFallbackPointerUp = (
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     lastDrawPointRef.current = null;
     try {
-      signatureCanvasRef.current?.releasePointerCapture(e.pointerId);
+      fallbackCanvasRef.current?.releasePointerCapture(e.pointerId);
     } catch {
       // No-op
     }
   };
 
-  const handleStartTopazCapture = async () => {
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-
-    setSignatureNotice(null);
-    setSigWebDiagnostic(null);
-    setSigWebRuntimeError(null);
-    setLivePadMetrics({ strokes: 0, points: 0 });
-    setConfirmedSignature(null);
-    await stopTopazIfActive();
-    clearSignatureCanvas(canvas);
-    setHasSignatureInk(false);
-    setSignatureMode('probing');
-
-    const probe = await detectTopazSigWeb();
-    if (probe.available) {
-      let runtimeFailureMessage: string | null = null;
-      const session = await startTopazPadSession({
-        canvas,
-        probe,
-        onLivePadActivity: (metrics) => {
-          setLivePadMetrics(metrics);
-          if (metrics.strokes > 0 || metrics.points > 0) {
-            setHasSignatureInk(true);
-          }
-        },
-        onSessionError: (errMsg) => {
-          runtimeFailureMessage = errMsg;
-          setSigWebRuntimeError(errMsg);
-          setSignatureMode('fallback-canvas');
-          setSignatureNotice({
-            type: 'error',
-            text: `Error de conexión o permiso durante la captura Topaz SigWeb: ${errMsg}. El respaldo con mouse / pantalla táctil sigue activo.`,
-          });
-        },
-      });
-
-      if (session) {
-        topazSessionRef.current = session;
-        setSigWebVersion(probe.version || 'SigWeb');
-        setSigWebDiagnostic(probe);
-        setSignatureMode('topaz-active');
-        setSignatureNotice({
-          type: 'info',
-          text: `Pad Topaz SigWeb activo (${probe.version || 'conectado'}${
-            probe.baseUrl ? ` · ${probe.baseUrl}` : ''
-          }). Firma en el dispositivo físico para ver los trazos en tiempo real.`,
-        });
-        return;
-      }
-
-      setSigWebVersion(null);
-      setSigWebDiagnostic(probe);
-      setSigWebRuntimeError(
-        runtimeFailureMessage ||
-          'El servicio SigWeb respondió, pero no se pudo activar SetTabletState(1, ctx, 50) en el lector físico.'
-      );
-      setSignatureMode('fallback-canvas');
-      setSignatureNotice({
-        type: 'error',
-        text:
-          runtimeFailureMessage ||
-          'SigWeb respondió, pero no se pudo inicializar el lector físico Topaz. Verifica que el pad esté conectado por USB. Puedes firmar con el mouse o pantalla táctil.',
-      });
-      return;
-    }
-
-    setSigWebVersion(null);
-    setSigWebDiagnostic(probe);
-    setSignatureMode('fallback-canvas');
-    setSignatureNotice({
-      type: 'error',
-      text: `${probe.errorTitle || 'Error de conexión o permiso con SigWeb'}: ${
-        probe.errorDetail ||
-        'No se detectó el servicio SigWeb en https://localhost:47290/SigWeb/ ni http://localhost:47289/SigWeb/.'
-      } Respaldo con mouse / pantalla táctil activado.`,
-    });
-  };
-
-  const handleClearSignature = async () => {
-    if (topazSessionRef.current) {
-      await topazSessionRef.current.clear();
-      await stopTopazIfActive();
-    }
-    clearSignatureCanvas(signatureCanvasRef.current);
-    setHasSignatureInk(false);
-    setLivePadMetrics({ strokes: 0, points: 0 });
-    setConfirmedSignature(null);
-    setSigWebDiagnostic(null);
-    setSigWebRuntimeError(null);
-    setSignatureMode('idle');
-    setSignatureNotice(null);
-  };
-
-  const handleAcceptSignature = async () => {
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-
-    const activeSession = topazSessionRef.current;
-    let topazStrokes = livePadMetrics.strokes;
-    let topazPoints = livePadMetrics.points;
-    let preStopDataUrl: string | null = null;
-
-    if (activeSession) {
-      const metrics = await activeSession.getMetrics();
-      topazStrokes = Math.max(topazStrokes, metrics.strokes);
-      topazPoints = Math.max(topazPoints, metrics.points);
-      if (topazStrokes > 0 || topazPoints > 0) {
-        preStopDataUrl = await activeSession.getImageBase64();
-      }
-    }
-
-    if (!hasSignatureInk && topazStrokes <= 0 && topazPoints <= 0) {
-      setSignatureNotice({
-        type: 'error',
-        text: 'Traza primero la firma en el pad Topaz o con el mouse / pantalla táctil antes de aceptarla.',
-      });
-      return;
-    }
-
+  const ensureValidWorkerForSignature = async (): Promise<Pick<
+    Trabajador,
+    'dni' | 'nombre' | 'cargo'
+  > | null> => {
     const cleanDni = dniDraft.trim();
     if (!cleanDni) {
       setSignatureNotice({
         type: 'error',
-        text: 'Ingresa el DNI del trabajador en el Bloque A antes de aceptar la firma.',
+        text: 'Ingresa primero el DNI del trabajador en el Bloque A para poder capturar y estampar la firma.',
       });
       dniInputRef.current?.focus();
-      return;
+      return null;
     }
 
-    let workerForStamp = resolvedWorker;
-    if (!workerForStamp || workerForStamp.dni !== cleanDni) {
-      workerForStamp = await verifyDni(cleanDni);
+    let worker = resolvedWorker;
+    if (!worker || worker.dni !== cleanDni) {
+      worker = await verifyDni(cleanDni);
     }
 
-    if (!workerForStamp) {
+    if (!worker) {
       setSignatureNotice({
         type: 'error',
-        text: `Valida un DNI existente en el Bloque A antes de confirmar la firma (DNI "${cleanDni}" no hallado).`,
+        text: `El DNI "${cleanDni}" no se encontró en la tabla de trabajadores. Valídalo en el Bloque A antes de firmar.`,
       });
       dniInputRef.current?.focus();
+      return null;
+    }
+
+    return worker;
+  };
+
+  const handleActivateTopazOrSign = async () => {
+    setSignatureNotice(null);
+    cancelExtSessionIfActive();
+
+    const worker = await ensureValidWorkerForSignature();
+    if (!worker) return;
+
+    // 1. Verificar extensión oficial Topaz SigPlusExtLite (Chrome / Edge)
+    if (!isSigPlusExtLiteInstalled()) {
+      setHasFallbackInk(false);
+      setSigMode('fallback-canvas');
+      setSignatureNotice({
+        type: 'info',
+        text: 'Extensión Topaz SigPlusExtLite no detectada en el navegador. Firma directamente en el recuadro inferior con mouse o pantalla táctil.',
+      });
       return;
     }
 
-    // Detener el pad Topaz (SetTabletState/0) y obtener la imagen final centrada (SetJustifyMode/5)
-    if (activeSession) {
-      await activeSession.stop();
-      topazSessionRef.current = null;
+    // 2. Disparar SignStartEvent hacia la ventana nativa de Topaz SigPlusExtLite
+    setSigMode('waiting-extension');
+    setSignatureNotice({
+      type: 'info',
+      text: 'Ventana nativa Topaz SigPlusExtLite activada. Firma en el pad físico y presiona el check verde (✓) para confirmar.',
+    });
 
-      const postStopDataUrl = await activeSession.getImageBase64();
-      const finalPadImage = postStopDataUrl || preStopDataUrl;
-      if (finalPadImage) {
-        await drawImageDataUrlOntoCanvas(canvas, finalPadImage);
-      }
+    extSessionRef.current = startSigPlusExtLiteCapture({
+      firstName: worker.nombre,
+      lastName: `DNI ${worker.dni}`,
+      onResponse: (resp) => {
+        extSessionRef.current = null;
+        if (resp.errorMsg && resp.errorMsg.trim() !== '') {
+          setHasFallbackInk(false);
+          setSigMode('fallback-canvas');
+          setSignatureNotice({
+            type: 'error',
+            text: `Topaz SigPlusExtLite reportó: ${resp.errorMsg}. Puedes firmar con mouse o pantalla táctil en el recuadro inferior.`,
+          });
+          return;
+        }
+
+        if (!resp.isSigned || !resp.imageData) {
+          setSigMode(confirmedSignature ? 'accepted' : 'idle');
+          setSignatureNotice({
+            type: 'info',
+            text: 'Captura de firma cancelada o vacía en Topaz SigPlusExtLite.',
+          });
+          return;
+        }
+
+        const dataUrl = normalizePngBase64(resp.imageData);
+        if (!dataUrl) {
+          setHasFallbackInk(false);
+          setSigMode('fallback-canvas');
+          setSignatureNotice({
+            type: 'error',
+            text: 'La extensión Topaz SigPlusExtLite no devolvió una imagen PNG válida. Usa el lienzo de respaldo con mouse o táctil.',
+          });
+          return;
+        }
+
+        void stampSignatureDataUrl({
+          imageDataUrl: dataUrl,
+          workerDni: worker.dni,
+          workerNombre: worker.nombre,
+          now: new Date(),
+        })
+          .then((stamped) => {
+            setConfirmedSignature(stamped);
+            setHasFallbackInk(false);
+            setSigMode('accepted');
+            setSignatureNotice({
+              type: 'success',
+              text: `Firma recibida de Topaz SigPlusExtLite y sellada (${stamped.timestampDisplay}) para ${stamped.nombre} · DNI ${stamped.dni}.`,
+            });
+            setFeedback(null);
+          })
+          .catch((err) => {
+            setHasFallbackInk(false);
+            setSigMode('fallback-canvas');
+            setSignatureNotice({
+              type: 'error',
+              text:
+                err instanceof Error
+                  ? err.message
+                  : 'No se pudo procesar la firma devuelta por SigPlusExtLite.',
+            });
+          });
+      },
+      onError: (message) => {
+        extSessionRef.current = null;
+        setHasFallbackInk(false);
+        setSigMode('fallback-canvas');
+        setSignatureNotice({
+          type: 'error',
+          text: `${message} Respaldo con mouse / pantalla táctil activado.`,
+        });
+      },
+    });
+  };
+
+  const handleCancelExtensionWait = () => {
+    cancelExtSessionIfActive();
+    setSigMode(confirmedSignature ? 'accepted' : 'idle');
+    setSignatureNotice(null);
+  };
+
+  const handleUseFallbackCanvas = () => {
+    cancelExtSessionIfActive();
+    setHasFallbackInk(false);
+    setSigMode('fallback-canvas');
+    setSignatureNotice({
+      type: 'info',
+      text: 'Modo respaldo: traza la firma con mouse o pantalla táctil y pulsa "Aceptar Firma".',
+    });
+  };
+
+  const handleClearFallbackCanvas = () => {
+    clearSignatureCanvas(fallbackCanvasRef.current);
+    setHasFallbackInk(false);
+    if (signatureNotice?.type === 'error') {
+      setSignatureNotice(null);
     }
+  };
+
+  const handleAcceptFallbackSignature = async () => {
+    const canvas = fallbackCanvasRef.current;
+    if (!canvas) return;
+
+    if (!hasFallbackInk) {
+      setSignatureNotice({
+        type: 'error',
+        text: 'Traza primero la firma con el mouse o pantalla táctil antes de aceptarla.',
+      });
+      return;
+    }
+
+    const worker = await ensureValidWorkerForSignature();
+    if (!worker) return;
 
     const stamped = stampSignatureCanvas({
       canvas,
-      workerDni: workerForStamp.dni,
-      workerNombre: workerForStamp.nombre,
+      workerDni: worker.dni,
+      workerNombre: worker.nombre,
       now: new Date(),
     });
 
     setConfirmedSignature(stamped);
-    setHasSignatureInk(true);
-    setSignatureMode('accepted');
+    setHasFallbackInk(false);
+    setSigMode('accepted');
     setSignatureNotice({
       type: 'success',
       text: `Firma confirmada y sellada (${stamped.timestampDisplay}) para ${stamped.nombre} · DNI ${stamped.dni}.`,
     });
     setFeedback(null);
+  };
+
+  const handleRemoveConfirmedSignature = () => {
+    cancelExtSessionIfActive();
+    setConfirmedSignature(null);
+    setHasFallbackInk(false);
+    setSigMode('idle');
+    setSignatureNotice(null);
   };
 
   const refocusBarcodeInput = () => {
@@ -773,13 +793,10 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = null;
     }
-    void stopTopazIfActive();
-    clearSignatureCanvas(signatureCanvasRef.current);
-    setHasSignatureInk(false);
+    cancelExtSessionIfActive();
+    setHasFallbackInk(false);
     setConfirmedSignature(null);
-    setSigWebDiagnostic(null);
-    setSigWebRuntimeError(null);
-    setSignatureMode('idle');
+    setSigMode('idle');
     setSignatureNotice(null);
     setFlashState('idle');
     setDniDraft('');
@@ -922,13 +939,10 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
     });
 
     // Cerrar modal y limpiar carrito + encabezado + firma para un nuevo despacho
-    await stopTopazIfActive();
-    clearSignatureCanvas(signatureCanvasRef.current);
-    setHasSignatureInk(false);
+    cancelExtSessionIfActive();
+    setHasFallbackInk(false);
     setConfirmedSignature(null);
-    setSigWebDiagnostic(null);
-    setSigWebRuntimeError(null);
-    setSignatureMode('idle');
+    setSigMode('idle');
     setSignatureNotice(null);
     setPendingConfirm(null);
     setCartItems([]);
@@ -1463,7 +1477,7 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
               </div>
             </div>
 
-            {/* BLOQUE C · CONFORMIDAD Y FIRMA DE RECEPCIÓN (TOPAZ) */}
+            {/* BLOQUE C · CONFORMIDAD Y FIRMA DE RECEPCIÓN (TOPAZ SIGPLUSEXTLITE + RESPALDO INLINE) */}
             <div className="bg-slate-50/90 border border-slate-300 rounded-md p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1475,116 +1489,181 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
 
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold border rounded ${
-                    signatureMode === 'accepted'
+                    confirmedSignature
                       ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                      : signatureMode === 'topaz-active'
+                      : sigMode === 'waiting-extension'
                         ? 'bg-cyan-50 text-cyan-900 border-cyan-300'
-                        : signatureMode === 'fallback-canvas'
+                        : sigMode === 'fallback-canvas'
                           ? 'bg-amber-50 text-amber-950 border-amber-300'
                           : 'bg-white text-slate-700 border-slate-300'
                   }`}
                 >
-                  {signatureMode === 'probing' && (
+                  {sigMode === 'waiting-extension' && (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   )}
-                  {signatureMode === 'accepted' && (
+                  {confirmedSignature && (
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
                   )}
-                  {signatureMode === 'accepted' && confirmedSignature
+                  {confirmedSignature
                     ? `Firma aceptada · ${confirmedSignature.timestampDisplay}`
-                    : signatureMode === 'topaz-active'
-                      ? `Pad Topaz activo${sigWebVersion ? ` (${sigWebVersion})` : ''} · Trazos: ${livePadMetrics.strokes} · Puntos: ${livePadMetrics.points}`
-                      : signatureMode === 'fallback-canvas'
-                        ? 'Modo mouse / pantalla táctil activo'
-                        : signatureMode === 'probing'
-                          ? 'Buscando Topaz SigWeb...'
-                          : 'Obligatoria antes de grabar'}
+                    : sigMode === 'waiting-extension'
+                      ? 'Esperando firma en Topaz...'
+                      : sigMode === 'fallback-canvas'
+                        ? 'Modo respaldo: Mouse / Táctil'
+                        : 'Obligatoria antes de grabar'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-                {/* HTML5 Signature Canvas */}
+                {/* Recuadro principal: vista previa sellada O lienzo compacto de respaldo */}
                 <div className="lg:col-span-8">
-                  <div
-                    className={`relative rounded-md border-2 overflow-hidden bg-white shadow-inner ${
-                      confirmedSignature
-                        ? 'border-emerald-500 ring-1 ring-emerald-400/40'
-                        : signatureMode === 'topaz-active'
-                          ? 'border-cyan-600'
-                          : 'border-slate-300'
-                    }`}
-                  >
-                    <canvas
-                      ref={signatureCanvasRef}
-                      width={640}
-                      height={210}
-                      onPointerDown={handleCanvasPointerDown}
-                      onPointerMove={handleCanvasPointerMove}
-                      onPointerUp={handleCanvasPointerUp}
-                      onPointerCancel={handleCanvasPointerUp}
-                      aria-label="Área de firma de recepción Topaz o táctil"
-                      className={`w-full h-[190px] sm:h-[210px] block touch-none select-none ${
-                        confirmedSignature ? 'cursor-default' : 'cursor-crosshair'
+                  {sigMode === 'fallback-canvas' ? (
+                    <div className="relative rounded-md border-2 border-cyan-600/70 overflow-hidden bg-white shadow-inner aspect-[10/3] max-h-[160px] w-full">
+                      <canvas
+                        ref={fallbackCanvasRef}
+                        width={SIGPLUS_CANVAS_WIDTH}
+                        height={SIGPLUS_CANVAS_HEIGHT}
+                        onPointerDown={handleFallbackPointerDown}
+                        onPointerMove={handleFallbackPointerMove}
+                        onPointerUp={handleFallbackPointerUp}
+                        onPointerCancel={handleFallbackPointerUp}
+                        aria-label="Lienzo de respaldo para firmar con mouse o pantalla táctil"
+                        className="w-full h-full block touch-none select-none cursor-crosshair bg-white"
+                      />
+                      {!hasFallbackInk && (
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-5 px-4">
+                          <div className="w-4/5 border-b border-dashed border-slate-300 mb-1.5" />
+                          <span className="text-[11px] font-medium text-slate-400 text-center">
+                            Firma aquí con el mouse o pantalla táctil
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={`relative rounded-md border-2 overflow-hidden bg-white shadow-inner aspect-[10/3] max-h-[160px] w-full flex items-center justify-center ${
+                        confirmedSignature
+                          ? 'border-emerald-500 ring-1 ring-emerald-400/40'
+                          : sigMode === 'waiting-extension'
+                            ? 'border-cyan-500 bg-cyan-50/30'
+                            : 'border-dashed border-slate-300'
                       }`}
-                    />
-
-                    {!hasSignatureInk && !confirmedSignature && (
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-7 px-4">
-                        <div className="w-4/5 border-b border-dashed border-slate-300 mb-1.5" />
-                        <span className="text-[11px] font-medium text-slate-400 text-center">
-                          Firma aquí con el Pad Topaz SigWeb, mouse o pantalla táctil
-                        </span>
-                      </div>
-                    )}
-                  </div>
+                    >
+                      {sigMode === 'waiting-extension' ? (
+                        <div className="px-4 text-center space-y-1.5">
+                          <div className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-900">
+                            <Loader2 className="w-4 h-4 animate-spin text-cyan-700" />
+                            Esperando firma en la ventana de Topaz SigPlusExtLite...
+                          </div>
+                          <p className="text-[11px] text-slate-600">
+                            Firma en el lector físico y presiona el check verde (✓).
+                          </p>
+                        </div>
+                      ) : confirmedSignature ? (
+                        <img
+                          src={confirmedSignature.imageBase64}
+                          alt={`Firma registrada de ${confirmedSignature.nombre}`}
+                          className="w-full h-full object-contain bg-white select-none"
+                          draggable={false}
+                        />
+                      ) : (
+                        <div className="px-4 text-center">
+                          <p className="text-xs font-medium text-slate-500">
+                            Sin firma registrada. Presione &ldquo;Activar Lector Topaz / Firmar aquí&rdquo;
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Controles de Captura Topaz / Limpiar / Aceptar */}
+                {/* Controles del Bloque C */}
                 <div className="lg:col-span-4 flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={submitting || signatureMode === 'probing'}
-                    onClick={() => {
-                      void handleStartTopazCapture();
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0f2942] hover:bg-[#163a5f] disabled:opacity-50 rounded-md shadow-xs transition-colors cursor-pointer"
-                  >
-                    {signatureMode === 'probing' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Tablet className="w-3.5 h-3.5 text-cyan-300" />
-                    )}
-                    Activar Lector Topaz
-                  </button>
+                  {sigMode === 'waiting-extension' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleUseFallbackCanvas}
+                        className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0f2942] bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors cursor-pointer"
+                      >
+                        <PenTool className="w-3.5 h-3.5" />
+                        Usar mouse / táctil
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelExtensionWait}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors cursor-pointer"
+                      >
+                        Cancelar espera
+                      </button>
+                    </>
+                  ) : sigMode === 'fallback-canvas' ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={handleClearFallbackCanvas}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Eraser className="w-3.5 h-3.5" />
+                          Limpiar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => {
+                            void handleAcceptFallbackSignature();
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Aceptar Firma
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          void handleActivateTopazOrSign();
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-[#0f2942] bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <Tablet className="w-3.5 h-3.5 text-cyan-700" />
+                        Reintentar Topaz SigPlusExtLite
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          void handleActivateTopazOrSign();
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-bold text-white bg-[#0f2942] hover:bg-[#163a5f] disabled:opacity-50 rounded-md shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Tablet className="w-4 h-4 text-cyan-300 shrink-0" />
+                        Activar Lector Topaz / Firmar aquí
+                      </button>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => {
-                        void handleClearSignature();
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
-                    >
-                      <Eraser className="w-3.5 h-3.5" />
-                      Limpiar
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={submitting || Boolean(confirmedSignature)}
-                      onClick={() => {
-                        void handleAcceptSignature();
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 rounded-md shadow-xs transition-colors cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {confirmedSignature ? 'Aceptada' : 'Aceptar Firma'}
-                    </button>
-                  </div>
+                      {confirmedSignature && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={handleRemoveConfirmedSignature}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          <Eraser className="w-3.5 h-3.5" />
+                          Quitar firma registrada
+                        </button>
+                      )}
+                    </>
+                  )}
 
                   <p className="text-[11px] text-slate-600 leading-snug">
-                    Al aceptar se estampa en la esquina inferior derecha la fecha/hora exacta (
+                    Usa la extensión oficial <strong>Topaz SigPlusExtLite</strong> (Chrome/Edge) y
+                    respaldo con mouse o táctil. Al confirmar se estampa fecha/hora (
                     <span className="font-mono-tabular font-semibold">DD/MM/YYYY HH:mm:ss</span>),
                     DNI y nombre del trabajador.
                   </p>
@@ -1610,39 +1689,6 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                     <Tablet className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
                   )}
                   <span>{signatureNotice.text}</span>
-                </div>
-              )}
-
-              {((sigWebDiagnostic && !sigWebDiagnostic.available) || sigWebRuntimeError) && (
-                <div
-                  role="alert"
-                  className="bg-amber-50/90 border border-amber-300 rounded-md px-3 py-2.5 text-[11px] text-amber-950 space-y-1.5"
-                >
-                  <div className="font-bold text-amber-900">
-                    Detalle de diagnóstico SigWeb (puertos 47290 / 47289):
-                  </div>
-                  {sigWebRuntimeError && (
-                    <div className="font-mono-tabular text-red-800">
-                      • Sesión activa: {sigWebRuntimeError}
-                    </div>
-                  )}
-                  {sigWebDiagnostic?.attempts.map((attempt) => (
-                    <div
-                      key={attempt.endpoint}
-                      className="font-mono-tabular text-[11px] text-amber-950/90"
-                    >
-                      • <span className="font-semibold">{attempt.endpoint}</span>:{' '}
-                      {attempt.detail}
-                    </div>
-                  ))}
-                  <div className="text-[11px] text-amber-900 pt-0.5">
-                    Nota: Si usas Topaz SigWeb en Windows, verifica que el servicio esté iniciado,
-                    autoriza el acceso a red local en el navegador y confía en el certificado local de{' '}
-                    <span className="font-mono-tabular font-semibold">
-                      https://localhost:47290/SigWeb/SigWebVersion
-                    </span>
-                    . Mientras tanto puedes firmar directamente con el mouse o pantalla táctil.
-                  </div>
                 </div>
               )}
             </div>
