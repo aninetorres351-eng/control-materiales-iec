@@ -1,9 +1,11 @@
 import * as XLSX from 'xlsx';
-import type {
-  HistorialAuditoria,
-  IngresoAlmacen,
-  MasterStockItem,
-  MaterialIsometrico,
+import {
+  getProjectMeta,
+  type HistorialAuditoria,
+  type IngresoAlmacen,
+  type MasterStockItem,
+  type MaterialIsometrico,
+  type ProjectCode,
 } from '../types/database';
 
 /**
@@ -236,9 +238,18 @@ export function exportWorkbookToXlsx(params: {
   ingresos: IngresoAlmacen[];
   salidas: MaterialIsometrico[];
   auditLogs?: HistorialAuditoria[];
+  proyecto?: ProjectCode;
   filename?: string;
 }): void {
-  const { masterItems, ingresos, salidas, auditLogs = [], filename } = params;
+  const {
+    masterItems,
+    ingresos,
+    salidas,
+    auditLogs = [],
+    proyecto = 'ELECTRICO',
+    filename,
+  } = params;
+  const projectMeta = getProjectMeta(proyecto);
 
   const workbook = XLSX.utils.book_new();
 
@@ -436,20 +447,22 @@ export function exportWorkbookToXlsx(params: {
 
   XLSX.writeFile(
     workbook,
-    filename ?? `Control_Materiales_IEC_Malvinas_${stamp}.xlsx`
+    filename ?? `Control_Materiales_${projectMeta.fileSlug}_Malvinas_${stamp}.xlsx`
   );
 }
 
 /**
  * Exports currently visible (filtered) Salidas rows to an Excel (.xlsx) report
- * named reporte_salidas_YYYY-MM-DD.xlsx.
+ * named reporte_salidas_<PROYECTO>_YYYY-MM-DD.xlsx.
  */
 export function exportSalidasToXlsx(params: {
   salidas: MaterialIsometrico[];
   masterItems: MasterStockItem[];
+  proyecto?: ProjectCode;
   filename?: string;
 }): void {
-  const { salidas, masterItems, filename } = params;
+  const { salidas, masterItems, proyecto = 'ELECTRICO', filename } = params;
+  const projectMeta = getProjectMeta(proyecto);
 
   const codeByDesc = new Map<string, string>();
   for (const item of masterItems) {
@@ -520,5 +533,8 @@ export function exportSalidasToXlsx(params: {
   XLSX.utils.book_append_sheet(workbook, ws, 'Salidas_Isometricos');
 
   const todayYmd = getPeruTodayYmd();
-  XLSX.writeFile(workbook, filename ?? `reporte_salidas_${todayYmd}.xlsx`);
+  XLSX.writeFile(
+    workbook,
+    filename ?? `reporte_salidas_${projectMeta.fileSlug}_${todayYmd}.xlsx`
+  );
 }

@@ -9,11 +9,13 @@ import {
 
 interface BarcodeLabelModalProps {
   item: MasterStockItem | null;
+  projectLabel?: string;
   onClose: () => void;
 }
 
 export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
   item,
+  projectLabel = 'PROYECTO IEC',
   onClose,
 }) => {
   const [cantidadDraft, setCantidadDraft] = useState<string>('1.00');
@@ -62,12 +64,12 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
     ctx.strokeStyle = '#000000';
     ctx.stroke();
 
-    // Header right text: PROYECTO IEC
+    // Header right text: projectLabel
     ctx.fillStyle = '#000000';
     ctx.font = 'bold 34px Arial, Helvetica, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('PROYECTO IEC', 260 + (width - 260) / 2, headerBottom / 2);
+    ctx.fillText(projectLabel, 260 + (width - 260) / 2, headerBottom / 2);
 
     // Row 2: Cantidad (left) & Unidad (center-left)
     ctx.fillStyle = '#000000';
@@ -230,6 +232,7 @@ export const BarcodeLabelModal: React.FC<BarcodeLabelModalProps> = ({
                 unidad={unidadLabel}
                 codigoItem={codigoItem}
                 descripcion={item.descripcion}
+                projectLabel={projectLabel}
               />
             </div>
           </div>

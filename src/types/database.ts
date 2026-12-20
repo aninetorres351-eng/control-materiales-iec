@@ -1,3 +1,43 @@
+export type ProjectCode = 'ELECTRICO' | 'IEC' | 'F&G';
+
+export interface ProjectMeta {
+  code: ProjectCode;
+  label: string;
+  headerLabel: string;
+  subtitle: string;
+  fileSlug: string;
+}
+
+export const PROJECTS: ProjectMeta[] = [
+  {
+    code: 'ELECTRICO',
+    label: 'ELÉCTRICO',
+    headerLabel: 'PROYECTO ELÉCTRICO',
+    subtitle: 'PROYECTO ELÉCTRICO - PLANTA DE GAS MALVINAS',
+    fileSlug: 'ELECTRICO',
+  },
+  {
+    code: 'IEC',
+    label: 'IEC',
+    headerLabel: 'PROYECTO IEC',
+    subtitle: 'PROYECTO IEC - PLANTA DE GAS MALVINAS',
+    fileSlug: 'IEC',
+  },
+  {
+    code: 'F&G',
+    label: 'F&G',
+    headerLabel: 'PROYECTO F&G',
+    subtitle: 'PROYECTO F&G - PLANTA DE GAS MALVINAS',
+    fileSlug: 'FG',
+  },
+];
+
+export const DEFAULT_PROJECT: ProjectCode = 'ELECTRICO';
+
+export function getProjectMeta(code: ProjectCode): ProjectMeta {
+  return PROJECTS.find((p) => p.code === code) ?? PROJECTS[0];
+}
+
 export type EstadoMaterial = 'POR RETIRAR' | 'RETIRADO';
 
 export type UserRole = 'admin' | 'operador' | 'despachador';
@@ -32,6 +72,7 @@ export interface AuthSessionProfile {
 
 export interface MaterialIsometrico {
   id: number;
+  proyecto?: ProjectCode;
   hoja: string;
   linea_n: string;
   item_marl: string;
@@ -57,6 +98,7 @@ export type NewMaterialInput = Omit<MaterialIsometrico, 'id' | 'created_at'>;
 
 export interface IngresoAlmacen {
   id: number;
+  proyecto?: ProjectCode;
   codigo: string;
   descripcion: string;
   und: string;
@@ -72,6 +114,7 @@ export type NewIngresoInput = Omit<IngresoAlmacen, 'id' | 'created_at'>;
 
 export interface HistorialAuditoria {
   id: number;
+  proyecto?: ProjectCode;
   fecha_hora: string;
   usuario_nombre: string;
   usuario_correo: string;

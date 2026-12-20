@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
+import type { IngresoAlmacen, NewIngresoInput, ProjectCode } from '../types/database';
 import { normalizeMaterialText } from './stockCalculator';
 
 const MAT_CODE_REGEX = /^MAT-?(\d+)$/i;
@@ -49,7 +49,10 @@ export function buildIngresoCodeContext(
  * Queries Supabase directly for all existing (codigo, descripcion) pairs in ingresos_almacen
  * to guarantee accurate MAX(MAT-XXXXX) + 1 sequencing and description traceability.
  */
-export async function fetchDatabaseCodeContext(supabase: SupabaseClient): Promise<{
+export async function fetchDatabaseCodeContext(
+  supabase: SupabaseClient,
+  proyecto: ProjectCode
+): Promise<{
   descToCode: Map<string, string>;
   maxSequence: number;
   error?: string;
@@ -62,6 +65,7 @@ export async function fetchDatabaseCodeContext(supabase: SupabaseClient): Promis
     const { data, error } = await supabase
       .from('ingresos_almacen')
       .select('codigo, descripcion')
+      .eq('proyecto', proyecto)
       .range(from, from + pageSize - 1);
 
     if (error) {

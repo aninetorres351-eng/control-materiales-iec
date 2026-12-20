@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
-import type {
-  AuthSessionProfile,
-  IngresoAlmacen,
-  NewIngresoInput,
+import {
+  getProjectMeta,
+  type AuthSessionProfile,
+  type IngresoAlmacen,
+  type NewIngresoInput,
+  type ProjectCode,
 } from '../types/database';
 import {
   isSchemaMissingError,
@@ -27,6 +29,7 @@ import {
 
 interface ImportIngresosModalProps {
   isOpen: boolean;
+  activeProject: ProjectCode;
   existingIngresos: IngresoAlmacen[];
   currentUser: AuthSessionProfile | null;
   onClose: () => void;
@@ -40,11 +43,13 @@ interface PreviewIngresoItem {
 
 export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   isOpen,
+  activeProject,
   existingIngresos,
   currentUser,
   onClose,
   onImported,
 }) => {
+  const projectMeta = getProjectMeta(activeProject);
   const [rawText, setRawText] = useState('');
   const [defaultFecha, setDefaultFecha] = useState('');
   const [defaultDocumento, setDefaultDocumento] = useState('');
@@ -75,7 +80,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
 
     let active = true;
     setLoadingContext(true);
-    void fetchDatabaseCodeContext(supabase).then((ctx) => {
+    void fetchDatabaseCodeContext(supabase, activeProject).then((ctx) => {
       if (!active) return;
       setLoadingContext(false);
       if (!ctx.error) {
@@ -89,7 +94,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, activeProject]);
 
   const rawParsedIngresos = useMemo<NewIngresoInput[]>(() => {
     if (!rawText.trim()) return [];
@@ -126,6 +131,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       if (!descripcion && !codigo) continue;
 
       items.push({
+        proyecto: activeProject,
         codigo: codigo.trim(),
         descripcion: descripcion.trim(),
         und: und.trim(),
@@ -137,7 +143,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       });
     }
     return items;
-  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento, currentUser]);
+  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento, currentUser, activeProject]);
 
   const activeCodeContext = useMemo(
     () => dbCodeContext ?? buildIngresoCodeContext(existingIngresos),
@@ -177,7 +183,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     setProgressText('Consultando correlativo más alto en Supabase...');
 
     // Re-fetch latest max(MAT-XXXXX) + existing descriptions right before insert
-    const latestContext = await fetchDatabaseCodeContext(supabase);
+    const latestContext = await fetchDatabaseCodeContext(supabase, activeProject);
     if (latestContext.error) {
       setImporting(false);
       setProgressText(null);
@@ -191,6 +197,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       latestContext
     ).map((row) => ({
       ...row,
+      proyecto: activeProject,
       usuario_registro: userDisplay,
       tipo_movimiento: 'CARGA MASIVA',
     }));
@@ -210,12 +217,15 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
 
       let { error } = await supabase.from('ingresos_almacen').insert(payloadChunk);
       if (error && !stripTraceCols && isSchemaMissingError(error)) {
-        stripTraceCols = true;
-        const fallbackChunk = chunk.map(
-          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
-        );
-        const retry = await supabase.from('ingresos_almacen').insert(fallbackChunk);
-        error = retry.error;
+        const msg = (error.message ?? '').toLowerCase();
+        if (!msg.includes('proyecto')) {
+          stripTraceCols = true;
+          const fallbackChunk = chunk.map(
+            ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+          );
+          const retry = await supabase.from('ingresos_almacen').insert(fallbackChunk);
+          error = retry.error;
+        }
       }
 
       if (error) {
@@ -232,11 +242,11 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     if (currentUser) {
       const auditEntries = resolvedBatch.map((row) => ({
         tipo_movimiento: 'CARGA MASIVA',
-        detalle: `Ingreso masivo: [${row.codigo || 'S/C'}] ${row.descripcion} · Cant: ${formatQuantity(
+        detalle: `Ingreso masivo (${projectMeta.label}): [${row.codigo || 'S/C'}] ${row.descripcion} · Cant: ${formatQuantity(
           row.cant
         )} ${row.und}${row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''}`,
       }));
-      await recordAuditEvents(supabase, currentUser, auditEntries);
+      await recordAuditEvents(supabase, currentUser, activeProject, auditEntries);
     }
 
     setProgressText(null);
@@ -257,7 +267,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-4 h-4 shrink-0" />
             <h2 id="import-ingresos-title" className="text-base font-semibold">
-              Importar Ingresos (Pegar desde Excel)
+              Importar Ingresos — {projectMeta.label} (Pegar desde Excel)
             </h2>
           </div>
           <button

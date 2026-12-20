@@ -9,12 +9,14 @@ import {
 interface BarcodeA4PrintModalProps {
   isOpen: boolean;
   items: MasterStockItem[];
+  projectLabel?: string;
   onClose: () => void;
 }
 
 export const BarcodeA4PrintModal: React.FC<BarcodeA4PrintModalProps> = ({
   isOpen,
   items,
+  projectLabel = 'PROYECTO IEC',
   onClose,
 }) => {
   const [qtyByKey, setQtyByKey] = useState<Record<string, string>>({});
@@ -112,6 +114,7 @@ export const BarcodeA4PrintModal: React.FC<BarcodeA4PrintModalProps> = ({
                       unidad={item.und || 'UND'}
                       codigoItem={codigoItem}
                       descripcion={item.descripcion}
+                      projectLabel={projectLabel}
                     />
                   </div>
                 </div>

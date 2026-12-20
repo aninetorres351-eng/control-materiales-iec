@@ -6,6 +6,7 @@ export interface WarehouseLabel75x43Props {
   unidad: string;
   codigoItem: string;
   descripcion: string;
+  projectLabel?: string;
   className?: string;
 }
 
@@ -25,6 +26,7 @@ export const WarehouseLabel75x43: React.FC<WarehouseLabel75x43Props> = ({
   unidad,
   codigoItem,
   descripcion,
+  projectLabel = 'PROYECTO IEC',
   className = '',
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -65,7 +67,7 @@ export const WarehouseLabel75x43: React.FC<WarehouseLabel75x43Props> = ({
             className="warehouse-label-logo"
           />
         </div>
-        <div className="warehouse-label-project">PROYECTO IEC</div>
+        <div className="warehouse-label-project">{projectLabel}</div>
       </div>
 
       {/* 2. Fila de cantidad y unidad (izquierda / centro-izquierda, derecha vacía) */}

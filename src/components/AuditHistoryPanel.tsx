@@ -8,13 +8,18 @@ import {
   Search,
 } from 'lucide-react';
 import { AUDITORIA_SETUP_SQL } from '../lib/supabaseClient';
-import type { HistorialAuditoria } from '../types/database';
+import {
+  getProjectMeta,
+  type HistorialAuditoria,
+  type ProjectCode,
+} from '../types/database';
 import {
   normalizeScannerSearch,
   parseDispatchDateTime,
 } from '../utils/formatters';
 
 interface AuditHistoryPanelProps {
+  activeProject: ProjectCode;
   logs: HistorialAuditoria[];
   loading: boolean;
   isConfigured: boolean;
@@ -90,12 +95,14 @@ function formatAuditFechaHoraLima(value?: string | null): {
 }
 
 export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
+  activeProject,
   logs,
   loading,
   isConfigured,
   missingAuditSchema,
   onRefresh,
 }) => {
+  const projectMeta = getProjectMeta(activeProject);
   const [filterDetalle, setFilterDetalle] = useState('');
   const [filterUsuario, setFilterUsuario] = useState('');
   const [filterTipo, setFilterTipo] = useState('TODOS');
@@ -182,10 +189,10 @@ export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Historial de Movimientos y Auditoría del Sistema
+              Historial de Movimientos y Auditoría — Proyecto {projectMeta.label}
             </h2>
             <p className="text-xs text-slate-600">
-              Registro cronológico automático de ingresos, salidas/despachos, ediciones y eliminaciones con fecha, hora y usuario responsable.
+              Registro cronológico automático de ingresos, salidas/despachos, ediciones y eliminaciones del proyecto {projectMeta.label} con fecha, hora y usuario responsable.
             </p>
           </div>
         </div>

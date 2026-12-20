@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
-import type { AuthSessionProfile, NewMaterialInput } from '../types/database';
+import {
+  getProjectMeta,
+  type AuthSessionProfile,
+  type NewMaterialInput,
+  type ProjectCode,
+} from '../types/database';
 import {
   isSchemaMissingError,
   recordAuditEvents,
@@ -12,6 +17,7 @@ import { formatQuantity, parseNumericInput } from '../utils/formatters';
 
 interface ImportMaterialsModalProps {
   isOpen: boolean;
+  activeProject: ProjectCode;
   currentUser: AuthSessionProfile | null;
   onClose: () => void;
   onImported: () => Promise<void>;
@@ -19,10 +25,12 @@ interface ImportMaterialsModalProps {
 
 export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
   isOpen,
+  activeProject,
   currentUser,
   onClose,
   onImported,
 }) => {
+  const projectMeta = getProjectMeta(activeProject);
   const [rawText, setRawText] = useState('');
   const [skipFirstRow, setSkipFirstRow] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -71,6 +79,7 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
       if (!linea_n && !descripcion) continue;
 
       items.push({
+        proyecto: activeProject,
         hoja,
         linea_n,
         item_marl,
@@ -90,7 +99,7 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
       });
     }
     return items;
-  }, [rawText, skipFirstRow, currentUser]);
+  }, [rawText, skipFirstRow, currentUser, activeProject]);
 
   if (!isOpen) return null;
 
@@ -128,14 +137,17 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
         .insert(payloadChunk);
 
       if (error && !stripTraceCols && isSchemaMissingError(error)) {
-        stripTraceCols = true;
-        const fallbackChunk = chunk.map(
-          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
-        );
-        const retry = await supabase
-          .from('materiales_isometrico')
-          .insert(fallbackChunk);
-        error = retry.error;
+        const msg = (error.message ?? '').toLowerCase();
+        if (!msg.includes('proyecto')) {
+          stripTraceCols = true;
+          const fallbackChunk = chunk.map(
+            ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+          );
+          const retry = await supabase
+            .from('materiales_isometrico')
+            .insert(fallbackChunk);
+          error = retry.error;
+        }
       }
 
       if (error) {
@@ -151,11 +163,11 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
     if (currentUser) {
       const auditEntries = parsedMaterials.map((row) => ({
         tipo_movimiento: 'CARGA MASIVA',
-        detalle: `Carga masiva salida: ${row.descripcion} · Cant. Soli: ${formatQuantity(
+        detalle: `Carga masiva salida (${projectMeta.label}): ${row.descripcion} · Cant. Soli: ${formatQuantity(
           row.cantidad_soli
         )} ${row.unidad} · Línea: ${row.linea_n || '—'} · Hoja: ${row.hoja || '—'}`,
       }));
-      await recordAuditEvents(supabase, currentUser, auditEntries);
+      await recordAuditEvents(supabase, currentUser, activeProject, auditEntries);
     }
 
     setProgressText(null);
@@ -176,7 +188,7 @@ export const ImportMaterialsModal: React.FC<ImportMaterialsModalProps> = ({
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-4 h-4 shrink-0" />
             <h2 id="import-materials-title" className="text-base font-semibold">
-              Importar Materiales (Pegar desde Excel)
+              Importar Materiales — {projectMeta.label} (Pegar desde Excel)
             </h2>
           </div>
           <button

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertTriangle,
+  Check,
   CheckSquare,
   ClipboardList,
+  Copy,
   Database,
   Download,
   FileSpreadsheet,
@@ -46,18 +48,23 @@ import {
   ADMIN_EMAIL,
   getSupabaseClient,
   getSupabaseConfig,
+  PROYECTOS_SETUP_SQL,
 } from './lib/supabaseClient';
-import type {
-  AuthSessionProfile,
-  EstadoMaterial,
-  EstadoStock,
-  HistorialAuditoria,
-  IngresoAlmacen,
-  MainWorkspaceTab,
-  MasterStockItem,
-  MaterialIsometrico,
-  NewIngresoInput,
-  Trabajador,
+import {
+  DEFAULT_PROJECT,
+  getProjectMeta,
+  PROJECTS,
+  type AuthSessionProfile,
+  type EstadoMaterial,
+  type EstadoStock,
+  type HistorialAuditoria,
+  type IngresoAlmacen,
+  type MainWorkspaceTab,
+  type MasterStockItem,
+  type MaterialIsometrico,
+  type NewIngresoInput,
+  type ProjectCode,
+  type Trabajador,
 } from './types/database';
 import {
   isSchemaMissingError,
@@ -97,7 +104,9 @@ interface UnregisteredDniAlert {
 
 export function App() {
   const [configVersion, setConfigVersion] = useState<number>(0);
+  const [activeProject, setActiveProject] = useState<ProjectCode>(DEFAULT_PROJECT);
   const [activeTab, setActiveTab] = useState<MainWorkspaceTab>('salidas');
+  const projectMeta = useMemo(() => getProjectMeta(activeProject), [activeProject]);
 
   // Auth & Role State
   const [authChecking, setAuthChecking] = useState<boolean>(true);
@@ -109,6 +118,8 @@ export function App() {
   const [ingresos, setIngresos] = useState<IngresoAlmacen[]>([]);
   const [auditLogs, setAuditLogs] = useState<HistorialAuditoria[]>([]);
   const [missingAuditSchema, setMissingAuditSchema] = useState<boolean>(false);
+  const [missingProjectSchema, setMissingProjectSchema] = useState<boolean>(false);
+  const [copiedProjectSql, setCopiedProjectSql] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [savingRowIds, setSavingRowIds] = useState<Record<number, boolean>>({});
@@ -336,79 +347,109 @@ export function App() {
       setIngresos([]);
       setAuditLogs([]);
       setFetchError(null);
+      setMissingProjectSchema(false);
       return;
     }
 
     setLoading(true);
     setFetchError(null);
     let schemaMissingDetected = false;
+    let projectSchemaMissingDetected = false;
+
+    const isProyectoColumnMissing = (err: { code?: string; message?: string } | null | undefined) => {
+      if (!err || !isSchemaMissingError(err)) return false;
+      return (err.message ?? '').toLowerCase().includes('proyecto');
+    };
 
     const [matInitial, ingInitial, auditInitial] = await Promise.all([
       supabase
         .from('materiales_isometrico')
         .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
+          'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
         )
+        .eq('proyecto', activeProject)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false }),
       supabase
         .from('ingresos_almacen')
         .select(
-          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+          'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
         )
+        .eq('proyecto', activeProject)
         .order('id', { ascending: false }),
       supabase
         .from('historial_auditoria')
         .select(
-          'id, fecha_hora, usuario_nombre, usuario_correo, tipo_movimiento, detalle, created_at'
+          'id, proyecto, fecha_hora, usuario_nombre, usuario_correo, tipo_movimiento, detalle, created_at'
         )
+        .eq('proyecto', activeProject)
         .order('id', { ascending: false })
         .limit(1000),
     ]);
 
     let matRes = matInitial;
     if (matInitial.error && isSchemaMissingError(matInitial.error)) {
-      schemaMissingDetected = true;
-      matRes = (await supabase
-        .from('materiales_isometrico')
-        .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
-        )
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })) as typeof matInitial;
-
-      if (matRes.error && isSchemaMissingError(matRes.error)) {
+      if (isProyectoColumnMissing(matInitial.error)) {
+        projectSchemaMissingDetected = true;
+      } else {
+        schemaMissingDetected = true;
         matRes = (await supabase
           .from('materiales_isometrico')
           .select(
-            'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+            'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
           )
+          .eq('proyecto', activeProject)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })) as typeof matInitial;
+
+        if (matRes.error && isSchemaMissingError(matRes.error)) {
+          if (isProyectoColumnMissing(matRes.error)) {
+            projectSchemaMissingDetected = true;
+          } else {
+            matRes = (await supabase
+              .from('materiales_isometrico')
+              .select(
+                'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+              )
+              .eq('proyecto', activeProject)
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: false })) as typeof matInitial;
+          }
+        }
       }
     }
 
     let ingRes = ingInitial;
     if (ingInitial.error && isSchemaMissingError(ingInitial.error)) {
-      schemaMissingDetected = true;
-      ingRes = (await supabase
-        .from('ingresos_almacen')
-        .select(
-          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
-        )
-        .order('id', { ascending: false })) as typeof ingInitial;
+      if (isProyectoColumnMissing(ingInitial.error)) {
+        projectSchemaMissingDetected = true;
+      } else {
+        schemaMissingDetected = true;
+        ingRes = (await supabase
+          .from('ingresos_almacen')
+          .select(
+            'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+          )
+          .eq('proyecto', activeProject)
+          .order('id', { ascending: false })) as typeof ingInitial;
+      }
     }
 
     const errors: string[] = [];
 
     if (matRes.error) {
-      errors.push(`materiales_isometrico: ${matRes.error.message}`);
+      if (isProyectoColumnMissing(matRes.error)) {
+        projectSchemaMissingDetected = true;
+      } else {
+        errors.push(`materiales_isometrico: ${matRes.error.message}`);
+      }
       setMaterials([]);
     } else {
       const normalizedMat: MaterialIsometrico[] = (
         (matRes.data ?? []) as MaterialIsometrico[]
       ).map((item) => ({
         ...item,
+        proyecto: item.proyecto ?? activeProject,
         hoja: item.hoja ?? '',
         linea_n: item.linea_n ?? '',
         item_marl: item.item_marl ?? '',
@@ -432,13 +473,18 @@ export function App() {
     }
 
     if (ingRes.error) {
-      errors.push(`ingresos_almacen: ${ingRes.error.message}`);
+      if (isProyectoColumnMissing(ingRes.error)) {
+        projectSchemaMissingDetected = true;
+      } else {
+        errors.push(`ingresos_almacen: ${ingRes.error.message}`);
+      }
       setIngresos([]);
     } else {
       const normalizedIng: IngresoAlmacen[] = (
         (ingRes.data ?? []) as IngresoAlmacen[]
       ).map((item) => ({
         ...item,
+        proyecto: item.proyecto ?? activeProject,
         codigo: item.codigo ?? '',
         descripcion: item.descripcion ?? '',
         und: item.und ?? '',
@@ -452,7 +498,9 @@ export function App() {
     }
 
     if (auditInitial.error) {
-      if (isSchemaMissingError(auditInitial.error)) {
+      if (isProyectoColumnMissing(auditInitial.error)) {
+        projectSchemaMissingDetected = true;
+      } else if (isSchemaMissingError(auditInitial.error)) {
         schemaMissingDetected = true;
       }
       setAuditLogs([]);
@@ -461,6 +509,7 @@ export function App() {
     }
 
     setMissingAuditSchema(schemaMissingDetected);
+    setMissingProjectSchema(projectSchemaMissingDetected);
 
     if (errors.length > 0) {
       setFetchError(
@@ -469,7 +518,7 @@ export function App() {
     }
 
     setLoading(false);
-  }, [currentUser]);
+  }, [currentUser, activeProject]);
 
   useEffect(() => {
     if (currentUser) {
@@ -506,21 +555,67 @@ export function App() {
     setCurrentUser(null);
   };
 
+  const handleSelectProject = (nextProject: ProjectCode) => {
+    if (nextProject === activeProject) return;
+    setActiveProject(nextProject);
+    setMaterials([]);
+    setIngresos([]);
+    setAuditLogs([]);
+    setBarcodeItem(null);
+    setSelectedMasterKeys([]);
+    setIsA4PreviewOpen(false);
+    setConfirmAction(null);
+    setSalidasSelectionMode(false);
+    setSelectedSalidaIds([]);
+    setIngresosSelectionMode(false);
+    setSelectedIngresoIds([]);
+    setUnregisteredAlert(null);
+    setStockAlertMessage(null);
+    setActionError(null);
+    setFilterSalidaCodigo('');
+    setFilterLinea('');
+    setFilterDescripcion('');
+    setFilterDni('');
+    setFilterEstado('TODOS');
+    setFilterIngresoSearch('');
+    setFilterMasterSearch('');
+    setFilterMasterEstado('TODOS');
+  };
+
+  const handleCopyProjectSql = async () => {
+    try {
+      await navigator.clipboard.writeText(PROYECTOS_SETUP_SQL);
+      setCopiedProjectSql(true);
+      window.setTimeout(() => setCopiedProjectSql(false), 2400);
+    } catch {
+      // No-op
+    }
+  };
+
   const logAudit = useCallback(
     async (entries: AuditEntryDraft[]) => {
       const supabase = getSupabaseClient();
       if (!supabase || !currentUser || entries.length === 0) return;
 
-      const res = await recordAuditEvents(supabase, currentUser, entries);
+      const res = await recordAuditEvents(
+        supabase,
+        currentUser,
+        activeProject,
+        entries
+      );
       if (res.missingTable) {
-        setMissingAuditSchema(true);
+        if ((res.error ?? '').toLowerCase().includes('proyecto')) {
+          setMissingProjectSchema(true);
+        } else {
+          setMissingAuditSchema(true);
+        }
       }
       if (res.inserted.length > 0) {
         setMissingAuditSchema(false);
         setAuditLogs((prev) => [...res.inserted.slice().reverse(), ...prev]);
       }
     },
-    [currentUser]
+    [currentUser, activeProject]
   );
 
   // Real-time Master Stock Calculation
@@ -1209,6 +1304,7 @@ export function App() {
     }
 
     const rowsToInsert = req.items.map((item) => ({
+      proyecto: activeProject,
       hoja: cleanHoja,
       linea_n: cleanLinea,
       item_marl: '',
@@ -1233,33 +1329,42 @@ export function App() {
       .from('materiales_isometrico')
       .insert(rowsToInsert)
       .select(
-        'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
+        'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, firma_recepcion, firma_timestamp, created_at'
       );
 
     let signatureColumnsMissing = false;
     if (insertRes.error && isSchemaMissingError(insertRes.error)) {
-      setMissingAuditSchema(true);
-      signatureColumnsMissing = true;
-      const withoutSigRows = rowsToInsert.map(
-        ({ firma_recepcion: _f, firma_timestamp: _ft, ...rest }) => rest
-      );
-      insertRes = (await supabase
-        .from('materiales_isometrico')
-        .insert(withoutSigRows)
-        .select(
-          'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
-        )) as typeof insertRes;
-
-      if (insertRes.error && isSchemaMissingError(insertRes.error)) {
-        const fallbackRows = withoutSigRows.map(
-          ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+      const errMsgLower = (insertRes.error.message ?? '').toLowerCase();
+      if (errMsgLower.includes('proyecto')) {
+        setMissingProjectSchema(true);
+      } else {
+        setMissingAuditSchema(true);
+        signatureColumnsMissing = true;
+        const withoutSigRows = rowsToInsert.map(
+          ({ firma_recepcion: _f, firma_timestamp: _ft, ...rest }) => rest
         );
         insertRes = (await supabase
           .from('materiales_isometrico')
-          .insert(fallbackRows)
+          .insert(withoutSigRows)
           .select(
-            'id, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+            'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, usuario_registro, tipo_movimiento, created_at'
           )) as typeof insertRes;
+
+        if (insertRes.error && isSchemaMissingError(insertRes.error)) {
+          if ((insertRes.error.message ?? '').toLowerCase().includes('proyecto')) {
+            setMissingProjectSchema(true);
+          } else {
+            const fallbackRows = withoutSigRows.map(
+              ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
+            );
+            insertRes = (await supabase
+              .from('materiales_isometrico')
+              .insert(fallbackRows)
+              .select(
+                'id, proyecto, hoja, linea_n, item_marl, diametro_size, descripcion, categoria, cantidad_soli, unidad, cant_ret, dni, nombre, cargo, fecha_retiro, estado, created_at'
+              )) as typeof insertRes;
+          }
+        }
       }
     }
 
@@ -1326,8 +1431,11 @@ export function App() {
 
     setActionError(null);
 
-    const dbContext = await fetchDatabaseCodeContext(supabase);
+    const dbContext = await fetchDatabaseCodeContext(supabase, activeProject);
     if (dbContext.error) {
+      if (dbContext.error.toLowerCase().includes('proyecto')) {
+        setMissingProjectSchema(true);
+      }
       setActionError(`Error al generar código correlativo: ${dbContext.error}`);
       return false;
     }
@@ -1337,6 +1445,7 @@ export function App() {
     const [baseResolved] = resolveSequentialCodesForBatch([input], dbContext);
     const resolvedWithTrace: NewIngresoInput = {
       ...baseResolved,
+      proyecto: activeProject,
       usuario_registro: userDisplay,
       tipo_movimiento: tipoMov,
     };
@@ -1345,21 +1454,25 @@ export function App() {
       .from('ingresos_almacen')
       .insert(resolvedWithTrace)
       .select(
-        'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+        'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
       )
       .single();
 
     if (insertRes.error && isSchemaMissingError(insertRes.error)) {
-      setMissingAuditSchema(true);
-      const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
-        resolvedWithTrace;
-      insertRes = (await supabase
-        .from('ingresos_almacen')
-        .insert(fallbackInput)
-        .select(
-          'id, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
-        )
-        .single()) as typeof insertRes;
+      if ((insertRes.error.message ?? '').toLowerCase().includes('proyecto')) {
+        setMissingProjectSchema(true);
+      } else {
+        setMissingAuditSchema(true);
+        const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
+          resolvedWithTrace;
+        insertRes = (await supabase
+          .from('ingresos_almacen')
+          .insert(fallbackInput)
+          .select(
+            'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+          )
+          .single()) as typeof insertRes;
+      }
     }
 
     if (insertRes.error) {
@@ -1401,7 +1514,11 @@ export function App() {
 
     const target = ingresos.find((item) => item.id === id);
     setActionError(null);
-    const { error } = await supabase.from('ingresos_almacen').delete().eq('id', id);
+    const { error } = await supabase
+      .from('ingresos_almacen')
+      .delete()
+      .eq('id', id)
+      .eq('proyecto', activeProject);
     if (error) {
       setActionError(`Error al eliminar ingreso: ${error.message}`);
       return;
@@ -1454,6 +1571,7 @@ export function App() {
       const { error } = await supabase
         .from('ingresos_almacen')
         .delete()
+        .eq('proyecto', activeProject)
         .in('id', chunk);
 
       if (error) {
@@ -1492,7 +1610,8 @@ export function App() {
     const { error } = await supabase
       .from('materiales_isometrico')
       .delete()
-      .eq('id', row.id);
+      .eq('id', row.id)
+      .eq('proyecto', activeProject);
     setRowSaving(row.id, false);
 
     if (error) {
@@ -1548,6 +1667,7 @@ export function App() {
       const { error } = await supabase
         .from('materiales_isometrico')
         .delete()
+        .eq('proyecto', activeProject)
         .in('id', chunk);
 
       if (error) {
@@ -1591,7 +1711,7 @@ export function App() {
       const { error } = await supabase
         .from('materiales_isometrico')
         .delete()
-        .not('id', 'is', null);
+        .eq('proyecto', activeProject);
 
       setConfirmLoading(false);
       if (error) {
@@ -1609,7 +1729,7 @@ export function App() {
       await logAudit([
         {
           tipo_movimiento: 'ELIMINACIÓN MASIVA SALIDAS',
-          detalle: `Vaciado completo de tabla SALIDAS (Isométricos): ${totalDeleted} registro(s) eliminados`,
+          detalle: `Vaciado completo de tabla SALIDAS (${projectMeta.label}): ${totalDeleted} registro(s) eliminados`,
         },
       ]);
       return;
@@ -1620,7 +1740,7 @@ export function App() {
       const { error } = await supabase
         .from('ingresos_almacen')
         .delete()
-        .not('id', 'is', null);
+        .eq('proyecto', activeProject);
 
       setConfirmLoading(false);
       if (error) {
@@ -1637,7 +1757,7 @@ export function App() {
       await logAudit([
         {
           tipo_movimiento: 'ELIMINACIÓN MASIVA INGRESOS',
-          detalle: `Vaciado completo de tabla INGRESOS DE ALMACÉN: ${totalDeleted} registro(s) eliminados`,
+          detalle: `Vaciado completo de tabla INGRESOS DE ALMACÉN (${projectMeta.label}): ${totalDeleted} registro(s) eliminados`,
         },
       ]);
     }
@@ -1754,10 +1874,10 @@ export function App() {
             />
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-bold tracking-tight text-white leading-tight truncate">
-                Control de Materiales por Isométrico
+                Control de Materiales
               </h1>
               <p className="text-xs text-cyan-200/90 tracking-wide truncate">
-                IEC CON PLANTA DE GAS MALVINAS
+                {projectMeta.subtitle}
               </p>
             </div>
           </div>
@@ -1793,6 +1913,7 @@ export function App() {
                   ingresos,
                   salidas: materials,
                   auditLogs,
+                  proyecto: activeProject,
                 })
               }
               disabled={
@@ -1870,7 +1991,7 @@ export function App() {
             }`}
           >
             <Layers className="w-4 h-4 text-cyan-700" />
-            SALIDAS (Isométricos)
+            SALIDAS
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({materials.length})
             </span>
@@ -1943,7 +2064,81 @@ export function App() {
         </div>
       </nav>
 
+      {/* Project Switcher White Bar below Main Tabs */}
+      <div
+        role="tablist"
+        aria-label="Selector de proyecto"
+        className="relative z-20 bg-white border-b border-slate-200 shadow-2xs no-print"
+      >
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+            Proyecto:
+          </span>
+          {PROJECTS.map((project) => {
+            const isSelected = activeProject === project.code;
+            return (
+              <button
+                key={project.code}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => handleSelectProject(project.code)}
+                className={`px-4 py-1.5 text-xs font-bold tracking-wide rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#0f2942] text-white border-[#0f2942] shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-[#0f2942]'
+                }`}
+              >
+                {project.label}
+              </button>
+            );
+          })}
+          <span className="ml-auto text-[11px] font-medium text-slate-500 hidden sm:inline">
+            Inventario, ingresos, salidas y auditoría independientes por proyecto
+          </span>
+        </div>
+      </div>
+
       <main className="relative z-10 flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3.5 no-print">
+        {/* Missing Project Column Migration Banner */}
+        {missingProjectSchema && (
+          <div
+            role="alert"
+            className="bg-amber-50 border border-amber-300 rounded-lg shadow-xs px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  Falta agregar la columna <code className="font-mono-tabular">proyecto</code> en Supabase para separar ELÉCTRICO, IEC y F&amp;G.
+                </p>
+                <p className="text-[11px] text-amber-900">
+                  Copia el script SQL de migración y ejecútalo una sola vez en el SQL Editor de Supabase (los registros existentes se conservarán bajo <strong>IEC</strong>).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopyProjectSql();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0f2942] hover:bg-[#163a5f] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copiedProjectSql ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                  SQL copiado
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copiar SQL de Proyectos
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Fetch / Action Error Banner */}
         {(fetchError || actionError) && (
           <div
@@ -1965,10 +2160,11 @@ export function App() {
           </div>
         )}
 
-        {/* TAB 1: SALIDAS (Isométricos) */}
+        {/* TAB 1: SALIDAS */}
         {activeTab === 'salidas' && (
           <>
             <QuickBarcodeDispatchBar
+              key={activeProject}
               isConfigured={isConfigured}
               isAdmin={isAdmin}
               masterItems={masterItems}
@@ -2127,6 +2323,7 @@ export function App() {
                     exportSalidasToXlsx({
                       salidas: filteredMaterials,
                       masterItems,
+                      proyecto: activeProject,
                     })
                   }
                   disabled={!isConfigured || filteredMaterials.length === 0}
@@ -2612,6 +2809,7 @@ export function App() {
         {/* TAB 4: HISTORIAL / AUDITORÍA (Solo Administrador) */}
         {isAdmin && activeTab === 'auditoria' && (
           <AuditHistoryPanel
+            activeProject={activeProject}
             logs={auditLogs}
             loading={loading}
             isConfigured={isConfigured}
@@ -2628,12 +2826,14 @@ export function App() {
 
       <BarcodeLabelModal
         item={barcodeItem}
+        projectLabel={projectMeta.headerLabel}
         onClose={() => setBarcodeItem(null)}
       />
 
       <BarcodeA4PrintModal
         isOpen={isA4PreviewOpen}
         items={selectedMasterItems}
+        projectLabel={projectMeta.headerLabel}
         onClose={() => setIsA4PreviewOpen(false)}
       />
 
@@ -2652,6 +2852,7 @@ export function App() {
 
       <ImportMaterialsModal
         isOpen={isImportOpen}
+        activeProject={activeProject}
         currentUser={currentUser}
         onClose={() => setIsImportOpen(false)}
         onImported={loadAllData}
@@ -2659,6 +2860,7 @@ export function App() {
 
       <ImportIngresosModal
         isOpen={isImportIngresosOpen}
+        activeProject={activeProject}
         existingIngresos={ingresos}
         currentUser={currentUser}
         onClose={() => setIsImportIngresosOpen(false)}
@@ -2686,13 +2888,13 @@ export function App() {
             loading={confirmLoading}
             title={
               confirmAction === 'clear-salidas'
-                ? 'Vaciar Salidas / Ejemplos'
-                : 'Vaciar Todos los Ingresos'
+                ? `Vaciar Salidas — ${projectMeta.label}`
+                : `Vaciar Ingresos — ${projectMeta.label}`
             }
             description={
               confirmAction === 'clear-salidas'
-                ? `¿Estás seguro de eliminar permanentemente los ${materials.length} registro(s) actuales de la tabla SALIDAS (Isométricos) en Supabase? Esta acción no se puede deshacer.`
-                : `¿Estás seguro de eliminar permanentemente los ${ingresos.length} registro(s) actuales de INGRESOS DE ALMACÉN en Supabase? El stock en Master General se recalculará automáticamente y esta acción no se puede deshacer.`
+                ? `¿Estás seguro de eliminar permanentemente los ${materials.length} registro(s) actuales de la tabla SALIDAS del proyecto ${projectMeta.label} en Supabase? Los demás proyectos no se verán afectados.`
+                : `¿Estás seguro de eliminar permanentemente los ${ingresos.length} registro(s) actuales de INGRESOS DE ALMACÉN del proyecto ${projectMeta.label} en Supabase? Los demás proyectos no se verán afectados.`
             }
             confirmLabel={
               confirmAction === 'clear-salidas'

@@ -3,6 +3,7 @@ import type {
   AuthSessionProfile,
   HistorialAuditoria,
   NewAuditoriaInput,
+  ProjectCode,
 } from '../types/database';
 import { formatFechaRetiro } from './formatters';
 
@@ -41,6 +42,7 @@ export function isSchemaMissingError(
 export async function recordAuditEvents(
   supabase: SupabaseClient,
   user: Pick<AuthSessionProfile, 'nombre' | 'email'>,
+  proyecto: ProjectCode,
   entries: AuditEntryDraft[]
 ): Promise<{
   inserted: HistorialAuditoria[];
@@ -56,6 +58,7 @@ export async function recordAuditEvents(
   const defaultStamp = formatFechaRetiro(new Date());
 
   const rows: NewAuditoriaInput[] = entries.map((entry) => ({
+    proyecto,
     fecha_hora: entry.fecha_hora || defaultStamp,
     usuario_nombre: usuarioNombre,
     usuario_correo: usuarioCorreo,
@@ -72,7 +75,7 @@ export async function recordAuditEvents(
       .from('historial_auditoria')
       .insert(chunk)
       .select(
-        'id, fecha_hora, usuario_nombre, usuario_correo, tipo_movimiento, detalle, created_at'
+        'id, proyecto, fecha_hora, usuario_nombre, usuario_correo, tipo_movimiento, detalle, created_at'
       );
 
     if (error) {
