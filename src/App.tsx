@@ -54,6 +54,7 @@ import {
   DEFAULT_PROJECT,
   getProjectMeta,
   PROJECTS,
+  projectSupportsTagSerie,
   type AuthSessionProfile,
   type EstadoMaterial,
   type EstadoStock,
@@ -74,6 +75,7 @@ import {
 } from './utils/auditLogger';
 import {
   fetchDatabaseCodeContext,
+  formatMatCode,
   resolveSequentialCodesForBatch,
 } from './utils/codeGenerator';
 import {
@@ -107,6 +109,10 @@ export function App() {
   const [activeProject, setActiveProject] = useState<ProjectCode>(DEFAULT_PROJECT);
   const [activeTab, setActiveTab] = useState<MainWorkspaceTab>('salidas');
   const projectMeta = useMemo(() => getProjectMeta(activeProject), [activeProject]);
+  const showTagSerie = useMemo(
+    () => projectSupportsTagSerie(activeProject),
+    [activeProject]
+  );
 
   // Auth & Role State
   const [authChecking, setAuthChecking] = useState<boolean>(true);
@@ -361,6 +367,14 @@ export function App() {
       return (err.message ?? '').toLowerCase().includes('proyecto');
     };
 
+    const isTagSerieColumnMissing = (
+      err: { code?: string; message?: string } | null | undefined
+    ) => {
+      if (!err || !isSchemaMissingError(err)) return false;
+      const msg = (err.message ?? '').toLowerCase();
+      return msg.includes('tag') || msg.includes('serie');
+    };
+
     const [matInitial, ingInitial, auditInitial] = await Promise.all([
       supabase
         .from('materiales_isometrico')
@@ -373,7 +387,7 @@ export function App() {
       supabase
         .from('ingresos_almacen')
         .select(
-          'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+          'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
         )
         .eq('proyecto', activeProject)
         .order('id', { ascending: false }),
@@ -424,14 +438,45 @@ export function App() {
       if (isProyectoColumnMissing(ingInitial.error)) {
         projectSchemaMissingDetected = true;
       } else {
-        schemaMissingDetected = true;
-        ingRes = (await supabase
-          .from('ingresos_almacen')
-          .select(
-            'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
-          )
-          .eq('proyecto', activeProject)
-          .order('id', { ascending: false })) as typeof ingInitial;
+        const missingTagSerie = isTagSerieColumnMissing(ingInitial.error);
+        if (missingTagSerie) {
+          projectSchemaMissingDetected = true;
+          ingRes = (await supabase
+            .from('ingresos_almacen')
+            .select(
+              'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+            )
+            .eq('proyecto', activeProject)
+            .order('id', { ascending: false })) as typeof ingInitial;
+        } else {
+          schemaMissingDetected = true;
+          ingRes = (await supabase
+            .from('ingresos_almacen')
+            .select(
+              'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, created_at'
+            )
+            .eq('proyecto', activeProject)
+            .order('id', { ascending: false })) as typeof ingInitial;
+        }
+
+        if (ingRes.error && isSchemaMissingError(ingRes.error)) {
+          if (isProyectoColumnMissing(ingRes.error)) {
+            projectSchemaMissingDetected = true;
+          } else {
+            if (isTagSerieColumnMissing(ingRes.error)) {
+              projectSchemaMissingDetected = true;
+            } else {
+              schemaMissingDetected = true;
+            }
+            ingRes = (await supabase
+              .from('ingresos_almacen')
+              .select(
+                'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+              )
+              .eq('proyecto', activeProject)
+              .order('id', { ascending: false })) as typeof ingInitial;
+          }
+        }
       }
     }
 
@@ -489,6 +534,8 @@ export function App() {
         descripcion: item.descripcion ?? '',
         und: item.und ?? '',
         cant: Number(item.cant) || 0,
+        tag: item.tag ?? '',
+        serie: item.serie ?? '',
         fecha_ingreso: item.fecha_ingreso ?? '',
         documento_guia: item.documento_guia ?? '',
         usuario_registro: item.usuario_registro ?? '',
@@ -698,9 +745,12 @@ export function App() {
       (row) =>
         matchesCodigoQuery(row.codigo, q) ||
         row.descripcion.toLowerCase().includes(q) ||
-        row.documento_guia.toLowerCase().includes(q)
+        row.documento_guia.toLowerCase().includes(q) ||
+        (showTagSerie &&
+          ((row.tag ?? '').toLowerCase().includes(q) ||
+            (row.serie ?? '').toLowerCase().includes(q)))
     );
-  }, [ingresos, filterIngresoSearch]);
+  }, [ingresos, filterIngresoSearch, showTagSerie]);
 
   const ingresosSummary = useMemo(() => {
     let totalCant = 0;
@@ -723,13 +773,18 @@ export function App() {
       if (
         q &&
         !matchesCodigoQuery(item.codigo, q) &&
-        !item.descripcion.toLowerCase().includes(q)
+        !item.descripcion.toLowerCase().includes(q) &&
+        !(
+          showTagSerie &&
+          ((item.tag ?? '').toLowerCase().includes(q) ||
+            (item.serie ?? '').toLowerCase().includes(q))
+        )
       ) {
         return false;
       }
       return true;
     });
-  }, [masterItems, filterMasterSearch, filterMasterEstado]);
+  }, [masterItems, filterMasterSearch, filterMasterEstado, showTagSerie]);
 
   const masterSummary = useMemo(() => {
     let conStock = 0;
@@ -1442,25 +1497,61 @@ export function App() {
 
     const userDisplay = resolveUserDisplayName(currentUser);
     const tipoMov = input.tipo_movimiento || 'INGRESO DE MATERIAL';
-    const [baseResolved] = resolveSequentialCodesForBatch([input], dbContext);
+    const [baseResolved] = resolveSequentialCodesForBatch(
+      [input],
+      dbContext,
+      activeProject
+    );
     const resolvedWithTrace: NewIngresoInput = {
       ...baseResolved,
       proyecto: activeProject,
+      ...(showTagSerie
+        ? {
+            tag: (input.tag ?? '').trim(),
+            serie: (input.serie ?? '').trim(),
+          }
+        : {}),
       usuario_registro: userDisplay,
       tipo_movimiento: tipoMov,
     };
 
+    const fullSelect = showTagSerie
+      ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+      : 'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at';
+
     let insertRes = await supabase
       .from('ingresos_almacen')
       .insert(resolvedWithTrace)
-      .select(
-        'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
-      )
+      .select(fullSelect)
       .single();
 
     if (insertRes.error && isSchemaMissingError(insertRes.error)) {
-      if ((insertRes.error.message ?? '').toLowerCase().includes('proyecto')) {
+      const errMsg = (insertRes.error.message ?? '').toLowerCase();
+      if (errMsg.includes('proyecto')) {
         setMissingProjectSchema(true);
+      } else if (errMsg.includes('tag') || errMsg.includes('serie')) {
+        setMissingProjectSchema(true);
+        const { tag: _tag, serie: _serie, ...withoutTagSerie } = resolvedWithTrace;
+        insertRes = (await supabase
+          .from('ingresos_almacen')
+          .insert(withoutTagSerie)
+          .select(
+            'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+          )
+          .single()) as typeof insertRes;
+
+        if (insertRes.error && isSchemaMissingError(insertRes.error)) {
+          setMissingAuditSchema(true);
+          const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
+            withoutTagSerie;
+          insertRes = (await supabase
+            .from('ingresos_almacen')
+            .insert(fallbackInput)
+            .select(
+              'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+            )
+            .single()) as typeof insertRes;
+        }
       } else {
         setMissingAuditSchema(true);
         const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
@@ -1469,7 +1560,9 @@ export function App() {
           .from('ingresos_almacen')
           .insert(fallbackInput)
           .select(
-            'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+            showTagSerie
+              ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, created_at'
+              : 'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
           )
           .single()) as typeof insertRes;
       }
@@ -1480,13 +1573,15 @@ export function App() {
       return false;
     }
 
-    const saved = insertRes.data as IngresoAlmacen;
+    const saved = insertRes.data as unknown as IngresoAlmacen;
     const normalizedSaved: IngresoAlmacen = {
       ...saved,
       codigo: saved.codigo ?? '',
       descripcion: saved.descripcion ?? '',
       und: saved.und ?? '',
       cant: Number(saved.cant) || 0,
+      tag: saved.tag ?? (showTagSerie ? (input.tag ?? '').trim() : ''),
+      serie: saved.serie ?? (showTagSerie ? (input.serie ?? '').trim() : ''),
       fecha_ingreso: saved.fecha_ingreso ?? '',
       documento_guia: saved.documento_guia ?? '',
       usuario_registro: saved.usuario_registro || userDisplay,
@@ -1494,18 +1589,105 @@ export function App() {
     };
     setIngresos((prev) => [normalizedSaved, ...prev]);
 
+    const extraMeta = [
+      normalizedSaved.tag ? `Tag: ${normalizedSaved.tag}` : '',
+      normalizedSaved.serie ? `Serie: ${normalizedSaved.serie}` : '',
+      normalizedSaved.documento_guia ? `Guía: ${normalizedSaved.documento_guia}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     await logAudit([
       {
         tipo_movimiento: tipoMov,
         detalle: `[${normalizedSaved.codigo || 'S/C'}] ${normalizedSaved.descripcion} · Cant: ${formatQuantity(
           normalizedSaved.cant
-        )} ${normalizedSaved.und}${
-          normalizedSaved.documento_guia ? ` · Guía: ${normalizedSaved.documento_guia}` : ''
-        }`,
+        )} ${normalizedSaved.und}${extraMeta ? ` · ${extraMeta}` : ''}`,
       },
     ]);
 
     return true;
+  };
+
+  const handleUpdateIngresoMeta = async (
+    row: IngresoAlmacen,
+    updates: { tag?: string; serie?: string }
+  ): Promise<void> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !showTagSerie) return;
+
+    const cleanUpdates: { tag?: string; serie?: string } = {};
+    if (updates.tag !== undefined) cleanUpdates.tag = updates.tag.trim();
+    if (updates.serie !== undefined) cleanUpdates.serie = updates.serie.trim();
+    if (Object.keys(cleanUpdates).length === 0) return;
+
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const prevTag = row.tag ?? '';
+    const prevSerie = row.serie ?? '';
+
+    setActionError(null);
+    setIngresos((prev) =>
+      prev.map((item) => (item.id === row.id ? { ...item, ...cleanUpdates } : item))
+    );
+
+    let updateRes = await supabase
+      .from('ingresos_almacen')
+      .update({
+        ...cleanUpdates,
+        usuario_registro: userDisplay,
+        tipo_movimiento: 'EDICIÓN DE INGRESO',
+      })
+      .eq('id', row.id)
+      .eq('proyecto', activeProject);
+
+    if (updateRes.error && isSchemaMissingError(updateRes.error)) {
+      const msg = (updateRes.error.message ?? '').toLowerCase();
+      if (msg.includes('tag') || msg.includes('serie') || msg.includes('proyecto')) {
+        setMissingProjectSchema(true);
+        setIngresos((prev) =>
+          prev.map((item) =>
+            item.id === row.id ? { ...item, tag: prevTag, serie: prevSerie } : item
+          )
+        );
+        setActionError(
+          'Faltan las columnas tag y serie en Supabase. Copia y ejecuta el SQL de migración en Configurar Supabase.'
+        );
+        return;
+      }
+
+      setMissingAuditSchema(true);
+      updateRes = await supabase
+        .from('ingresos_almacen')
+        .update(cleanUpdates)
+        .eq('id', row.id)
+        .eq('proyecto', activeProject);
+    }
+
+    if (updateRes.error) {
+      setIngresos((prev) =>
+        prev.map((item) =>
+          item.id === row.id ? { ...item, tag: prevTag, serie: prevSerie } : item
+        )
+      );
+      setActionError(`Error al actualizar Tag/Serie: ${updateRes.error.message}`);
+      return;
+    }
+
+    const parts: string[] = [];
+    if (cleanUpdates.tag !== undefined && cleanUpdates.tag !== prevTag) {
+      parts.push(`Tag: "${prevTag}" -> "${cleanUpdates.tag}"`);
+    }
+    if (cleanUpdates.serie !== undefined && cleanUpdates.serie !== prevSerie) {
+      parts.push(`Serie: "${prevSerie}" -> "${cleanUpdates.serie}"`);
+    }
+    if (parts.length > 0) {
+      await logAudit([
+        {
+          tipo_movimiento: 'EDICIÓN DE INGRESO',
+          detalle: `[${row.codigo || 'S/C'}] ${row.descripcion} · ${parts.join(' · ')}`,
+        },
+      ]);
+    }
   };
 
   const handleDeleteIngreso = async (id: number) => {
@@ -1902,7 +2084,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0f2942] bg-cyan-50 hover:bg-white rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-700" />
-              Importar Materiales (Pegar desde Excel)
+              Ingreso de Materiales (Excel / Pegar)
             </button>
 
             <button
@@ -2110,7 +2292,7 @@ export function App() {
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="font-bold">
-                  Falta agregar la columna <code className="font-mono-tabular">proyecto</code> en Supabase para separar ELÉCTRICO, IEC y F&amp;G.
+                  Faltan columnas de migración en Supabase (<code className="font-mono-tabular">proyecto</code>, <code className="font-mono-tabular">tag</code>, <code className="font-mono-tabular">serie</code>) para los proyectos IEC, IEC - E&amp;I y F&amp;G - E&amp;I.
                 </p>
                 <p className="text-[11px] text-amber-900">
                   Copia el script SQL de migración y ejecútalo una sola vez en el SQL Editor de Supabase (los registros existentes se conservarán bajo <strong>IEC</strong>).
@@ -2197,7 +2379,7 @@ export function App() {
                   onChange={(e) =>
                     setFilterSalidaCodigo(normalizeScannerSearch(e.target.value))
                   }
-                  placeholder="MAT00001..."
+                  placeholder={`${formatMatCode(1, activeProject)}...`}
                   className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                 />
               </div>
@@ -2551,7 +2733,9 @@ export function App() {
                   htmlFor="filter-ingresos"
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
-                  Buscar por CODIGO, Descripción o Documento / Guía
+                  {showTagSerie
+                    ? 'Buscar por CODIGO, Descripción, Tag, Serie o Guía'
+                    : 'Buscar por CODIGO, Descripción o Documento / Guía'}
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2562,7 +2746,11 @@ export function App() {
                     onChange={(e) =>
                       setFilterIngresoSearch(normalizeScannerSearch(e.target.value))
                     }
-                    placeholder="Buscar código, descripción o guía..."
+                    placeholder={
+                      showTagSerie
+                        ? 'Buscar código, descripción, tag, serie o guía...'
+                        : 'Buscar código, descripción o guía...'
+                    }
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
                 </div>
@@ -2585,7 +2773,7 @@ export function App() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  Importar Ingresos (Pegar desde Excel)
+                  Ingreso desde Excel / Pegar
                 </button>
 
                 <button
@@ -2619,6 +2807,7 @@ export function App() {
             </div>
 
             <IngresosTable
+              activeProject={activeProject}
               rows={filteredIngresos}
               totalCount={ingresos.length}
               loading={loading}
@@ -2627,6 +2816,7 @@ export function App() {
               selectedIds={selectedIngresoIds}
               deletingSelected={deletingSelectedIngresos}
               onAddSingle={handleAddSingleIngreso}
+              onUpdateIngresoMeta={showTagSerie ? handleUpdateIngresoMeta : undefined}
               onDeleteIngreso={handleDeleteIngreso}
               onToggleSelectionMode={() => {
                 setIngresosSelectionMode((prev) => !prev);
@@ -2654,7 +2844,9 @@ export function App() {
                   htmlFor="filter-master"
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
-                  Buscar material por CODIGO o Descripción
+                  {showTagSerie
+                    ? 'Buscar material por CODIGO, Descripción, Tag o Serie'
+                    : 'Buscar material por CODIGO o Descripción'}
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2665,7 +2857,11 @@ export function App() {
                     onChange={(e) =>
                       setFilterMasterSearch(normalizeScannerSearch(e.target.value))
                     }
-                    placeholder="Buscar por código o descripción..."
+                    placeholder={
+                      showTagSerie
+                        ? 'Buscar por código, descripción, tag o serie...'
+                        : 'Buscar por código o descripción...'
+                    }
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
                 </div>
@@ -2795,6 +2991,7 @@ export function App() {
               items={filteredMasterItems}
               totalCount={masterItems.length}
               loading={loading}
+              showTagSerie={showTagSerie}
               selectedKeys={selectedMasterKeys}
               onToggleSelectKey={handleToggleSelectMasterKey}
               onToggleSelectAllVisible={handleToggleSelectAllVisibleMaster}

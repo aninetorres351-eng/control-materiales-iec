@@ -1,25 +1,48 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { IngresoAlmacen, NewIngresoInput, ProjectCode } from '../types/database';
+import {
+  getProjectMeta,
+  type IngresoAlmacen,
+  type NewIngresoInput,
+  type ProjectCode,
+} from '../types/database';
 import { normalizeMaterialText } from './stockCalculator';
 
-const MAT_CODE_REGEX = /^MAT-?(\d+)$/i;
-
-export function formatMatCode(sequenceNumber: number): string {
-  return `MAT${String(sequenceNumber).padStart(5, '0')}`;
+export function getProjectCodePrefix(proyecto: ProjectCode = 'IEC'): string {
+  return getProjectMeta(proyecto).codePrefix;
 }
 
-export function extractMatSequence(codigo: string | null | undefined): number {
-  const match = (codigo ?? '').trim().match(MAT_CODE_REGEX);
+function buildPrefixRegex(prefix: string): RegExp {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}-?(\\d+)$`, 'i');
+}
+
+export function formatMatCode(
+  sequenceNumber: number,
+  proyecto: ProjectCode = 'IEC'
+): string {
+  const prefix = getProjectCodePrefix(proyecto);
+  return `${prefix}${String(sequenceNumber).padStart(5, '0')}`;
+}
+
+export function extractMatSequence(
+  codigo: string | null | undefined,
+  proyecto: ProjectCode = 'IEC'
+): number {
+  const prefix = getProjectCodePrefix(proyecto);
+  const regex = buildPrefixRegex(prefix);
+  const match = (codigo ?? '').trim().match(regex);
   if (!match) return 0;
   const num = Number.parseInt(match[1], 10);
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
 /**
- * Computes code lookup maps and highest MAT-XXXXX sequence from an existing list of ingresos.
+ * Computes code lookup maps and highest <PREFIX>-XXXXX sequence from an existing list of ingresos
+ * belonging to the given project. Existing codes are preserved untouched.
  */
 export function buildIngresoCodeContext(
-  existingIngresos: Array<Pick<IngresoAlmacen, 'codigo' | 'descripcion'>>
+  existingIngresos: Array<Pick<IngresoAlmacen, 'codigo' | 'descripcion'>>,
+  proyecto: ProjectCode = 'IEC'
 ): {
   descToCode: Map<string, string>;
   maxSequence: number;
@@ -32,7 +55,7 @@ export function buildIngresoCodeContext(
     const normDesc = normalizeMaterialText(row.descripcion);
 
     if (code) {
-      const seq = extractMatSequence(code);
+      const seq = extractMatSequence(code, proyecto);
       if (seq > maxSequence) {
         maxSequence = seq;
       }
@@ -47,7 +70,7 @@ export function buildIngresoCodeContext(
 
 /**
  * Queries Supabase directly for all existing (codigo, descripcion) pairs in ingresos_almacen
- * to guarantee accurate MAX(MAT-XXXXX) + 1 sequencing and description traceability.
+ * scoped to the active project to guarantee accurate per-project sequencing (ELE/MAT/FG).
  */
 export async function fetchDatabaseCodeContext(
   supabase: SupabaseClient,
@@ -85,19 +108,20 @@ export async function fetchDatabaseCodeContext(
     from += pageSize;
   }
 
-  return buildIngresoCodeContext(allRows);
+  return buildIngresoCodeContext(allRows, proyecto);
 }
 
 /**
- * Assigns unique sequential MAT-XXXXX codes to rows missing CODIGO,
- * reusing existing codes when an identical material description already has one.
+ * Assigns unique sequential <PREFIX>XXXXX codes (ELE/MAT/FG) to rows missing CODIGO,
+ * reusing existing codes when an identical material description already exists in the active project.
  */
 export function resolveSequentialCodesForBatch(
   rows: NewIngresoInput[],
   initialContext: {
     descToCode: Map<string, string>;
     maxSequence: number;
-  }
+  },
+  proyecto: ProjectCode = 'IEC'
 ): NewIngresoInput[] {
   const descToCode = new Map(initialContext.descToCode);
   let nextSeq = initialContext.maxSequence;
@@ -107,7 +131,7 @@ export function resolveSequentialCodesForBatch(
     const explicitCode = row.codigo.trim();
     const normDesc = normalizeMaterialText(row.descripcion);
     if (explicitCode) {
-      const seq = extractMatSequence(explicitCode);
+      const seq = extractMatSequence(explicitCode, proyecto);
       if (seq > nextSeq) {
         nextSeq = seq;
       }
@@ -133,7 +157,7 @@ export function resolveSequentialCodesForBatch(
     }
 
     nextSeq += 1;
-    const generated = formatMatCode(nextSeq);
+    const generated = formatMatCode(nextSeq, proyecto);
     if (normDesc) {
       descToCode.set(normDesc, generated);
     }

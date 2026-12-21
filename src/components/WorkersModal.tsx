@@ -190,7 +190,7 @@ export const WorkersModal: React.FC<WorkersModalProps> = ({
   const handleSaveBulk = async () => {
     const supabase = getSupabaseClient();
     if (!supabase) {
-      setFeedback({ type: 'error', text: 'Configura Supabase antes de importar.' });
+      setFeedback({ type: 'error', text: 'Configura Supabase antes de realizar el ingreso.' });
       return;
     }
     if (parsedBulkWorkers.length === 0) {
@@ -359,7 +359,7 @@ export const WorkersModal: React.FC<WorkersModalProps> = ({
                 : 'text-slate-700 hover:bg-slate-200/70'
             }`}
           >
-            Pegar Masivo desde Excel
+            Ingreso desde Excel
           </button>
         </div>
 

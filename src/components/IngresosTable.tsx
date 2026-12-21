@@ -6,7 +6,13 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { IngresoAlmacen, NewIngresoInput } from '../types/database';
+import {
+  projectSupportsTagSerie,
+  type IngresoAlmacen,
+  type NewIngresoInput,
+  type ProjectCode,
+} from '../types/database';
+import { formatMatCode } from '../utils/codeGenerator';
 import {
   formatFechaCorta,
   formatQuantity,
@@ -18,6 +24,7 @@ import {
 import { ClearMenuButton } from './ClearMenuButton';
 
 interface IngresosTableProps {
+  activeProject?: ProjectCode;
   rows: IngresoAlmacen[];
   totalCount: number;
   loading: boolean;
@@ -26,6 +33,10 @@ interface IngresosTableProps {
   selectedIds: number[];
   deletingSelected: boolean;
   onAddSingle: (input: NewIngresoInput) => Promise<boolean>;
+  onUpdateIngresoMeta?: (
+    row: IngresoAlmacen,
+    updates: { tag?: string; serie?: string }
+  ) => Promise<void>;
   onDeleteIngreso: (id: number) => Promise<void>;
   onToggleSelectionMode: () => void;
   onToggleSelectRow: (id: number) => void;
@@ -37,6 +48,7 @@ interface IngresosTableProps {
 }
 
 export const IngresosTable: React.FC<IngresosTableProps> = ({
+  activeProject = 'IEC',
   rows,
   totalCount,
   loading,
@@ -45,6 +57,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   selectedIds,
   deletingSelected,
   onAddSingle,
+  onUpdateIngresoMeta,
   onDeleteIngreso,
   onToggleSelectionMode,
   onToggleSelectRow,
@@ -54,11 +67,17 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   onOpenImport,
   onClearFilters,
 }) => {
+  const showTagSerie = projectSupportsTagSerie(activeProject);
+  const colCount =
+    (isAdmin ? (selectionMode ? 10 : 9) : 8) + (showTagSerie ? 2 : 0);
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [codigo, setCodigo] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [und, setUnd] = useState('');
   const [cantRaw, setCantRaw] = useState('');
+  const [tag, setTag] = useState('');
+  const [serie, setSerie] = useState('');
   const [fechaIngreso, setFechaIngreso] = useState(() => {
     const now = new Date();
     return `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`;
@@ -66,6 +85,31 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   const [documentoGuia, setDocumentoGuia] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [editingDrafts, setEditingDrafts] = useState<
+    Record<string, string>
+  >({});
+
+  const getDraftKey = (id: number, field: 'tag' | 'serie') => `${id}:${field}`;
+
+  const commitMetaField = async (
+    row: IngresoAlmacen,
+    field: 'tag' | 'serie'
+  ) => {
+    const key = getDraftKey(row.id, field);
+    const rawDraft = editingDrafts[key];
+    if (rawDraft === undefined) return;
+    const nextValue = rawDraft.trim();
+    const prevValue = (row[field] ?? '').trim();
+
+    setEditingDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+    if (nextValue === prevValue || !onUpdateIngresoMeta) return;
+    await onUpdateIngresoMeta(row, { [field]: nextValue });
+  };
 
   const handleSubmitSingle = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,6 +122,12 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
       descripcion: descripcion.trim(),
       und: und.trim(),
       cant: parseNumericInput(cantRaw),
+      ...(showTagSerie
+        ? {
+            tag: tag.trim(),
+            serie: serie.trim(),
+          }
+        : {}),
       fecha_ingreso:
         fechaIngreso.trim() || `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`,
       documento_guia: documentoGuia.trim(),
@@ -91,6 +141,8 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
       setDescripcion('');
       setUnd('');
       setCantRaw('');
+      setTag('');
+      setSerie('');
       setDocumentoGuia('');
       const refreshedNow = new Date();
       setFechaIngreso(
@@ -128,7 +180,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 type="text"
                 value={codigo}
                 onChange={(e) => setCodigo(normalizeScannerSearch(e.target.value))}
-                placeholder="Auto (MAT00001)"
+                placeholder={`Auto (${formatMatCode(1, activeProject)})`}
                 className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
               />
             </div>
@@ -187,17 +239,47 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
             </div>
           </div>
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="w-full sm:w-72">
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Documento / Guía (opcional)
-              </label>
-              <input
-                type="text"
-                value={documentoGuia}
-                onChange={(e) => setDocumentoGuia(e.target.value)}
-                placeholder="Ej. GR-001-004521"
-                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
-              />
+            <div className="flex flex-wrap items-end gap-2.5 flex-1">
+              {showTagSerie && (
+                <>
+                  <div className="w-full sm:w-44">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Tag (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={tag}
+                      onChange={(e) => setTag(normalizeScannerSearch(e.target.value))}
+                      placeholder="Ej. TT-101"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                    />
+                  </div>
+                  <div className="w-full sm:w-44">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Serie (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={serie}
+                      onChange={(e) => setSerie(normalizeScannerSearch(e.target.value))}
+                      placeholder="Ej. SN-2026-001"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                    />
+                  </div>
+                </>
+              )}
+              <div className="w-full sm:w-72">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Documento / Guía (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={documentoGuia}
+                  onChange={(e) => setDocumentoGuia(e.target.value)}
+                  placeholder="Ej. GR-001-004521"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -306,6 +388,16 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-28">
                   Cant.
                 </th>
+                {showTagSerie && (
+                  <>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
+                      Tag
+                    </th>
+                    <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
+                      Serie
+                    </th>
+                  </>
+                )}
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
                   Fecha y Hora Ingreso
                 </th>
@@ -329,9 +421,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               {loading ? (
                 Array.from({ length: 7 }).map((_, idx) => (
                   <tr key={idx} className="border-b border-slate-200 bg-white">
-                    {Array.from({
-                      length: isAdmin ? (selectionMode ? 10 : 9) : 8,
-                    }).map((__, cIdx) => (
+                    {Array.from({ length: colCount }).map((__, cIdx) => (
                       <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                         <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
                       </td>
@@ -341,7 +431,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
               ) : rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isAdmin ? (selectionMode ? 10 : 9) : 8}
+                    colSpan={colCount}
                     className="px-6 py-14 text-center bg-white"
                   >
                     {totalCount === 0 ? (
@@ -351,7 +441,9 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           Sin ingresos de almacén registrados
                         </h3>
                         <p className="text-sm text-slate-600 mb-4">
-                          Pega tus filas desde Excel (CODIGO, Descripción, Und, Cant.) o registra un ingreso individual para alimentar el stock del almacén.
+                          {showTagSerie
+                            ? 'Sube un archivo Excel (.xlsx / .csv), pega filas (CODIGO, Descripción, Und, Cantidad, Tag, Serie) o registra un ingreso individual.'
+                            : 'Pega tus filas desde Excel (CODIGO, Descripción, Und, Cant.) o registra un ingreso individual para alimentar el stock del almacén.'}
                         </p>
                         <button
                           type="button"
@@ -359,7 +451,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <FileSpreadsheet className="w-4 h-4" />
-                          Importar Ingresos (Pegar desde Excel)
+                          Ingreso desde Excel / Pegar
                         </button>
                       </div>
                     ) : (
@@ -418,6 +510,78 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                       <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
                         {formatQuantity(row.cant)}
                       </td>
+                      {showTagSerie && (
+                        <>
+                          <td className="border-r border-slate-300 px-1.5 py-1 whitespace-nowrap">
+                            {onUpdateIngresoMeta ? (
+                              <input
+                                type="text"
+                                aria-label={`Tag para ${row.codigo || row.descripcion}`}
+                                value={
+                                  editingDrafts[getDraftKey(row.id, 'tag')] ??
+                                  row.tag ??
+                                  ''
+                                }
+                                placeholder="—"
+                                onChange={(e) =>
+                                  setEditingDrafts((prev) => ({
+                                    ...prev,
+                                    [getDraftKey(row.id, 'tag')]:
+                                      normalizeScannerSearch(e.target.value),
+                                  }))
+                                }
+                                onBlur={() => {
+                                  void commitMetaField(row, 'tag');
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                className="w-full min-w-[96px] px-1.5 py-0.5 text-[11px] font-mono-tabular text-slate-800 bg-transparent hover:bg-slate-100 focus:bg-white border border-transparent focus:border-[#1e3a5f] rounded focus:outline-none"
+                              />
+                            ) : (
+                              <span className="px-1 font-mono-tabular text-[11px] text-slate-700">
+                                {row.tag || <span className="text-slate-400">—</span>}
+                              </span>
+                            )}
+                          </td>
+                          <td className="border-r border-slate-300 px-1.5 py-1 whitespace-nowrap">
+                            {onUpdateIngresoMeta ? (
+                              <input
+                                type="text"
+                                aria-label={`Serie para ${row.codigo || row.descripcion}`}
+                                value={
+                                  editingDrafts[getDraftKey(row.id, 'serie')] ??
+                                  row.serie ??
+                                  ''
+                                }
+                                placeholder="—"
+                                onChange={(e) =>
+                                  setEditingDrafts((prev) => ({
+                                    ...prev,
+                                    [getDraftKey(row.id, 'serie')]:
+                                      normalizeScannerSearch(e.target.value),
+                                  }))
+                                }
+                                onBlur={() => {
+                                  void commitMetaField(row, 'serie');
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                className="w-full min-w-[96px] px-1.5 py-0.5 text-[11px] font-mono-tabular text-slate-800 bg-transparent hover:bg-slate-100 focus:bg-white border border-transparent focus:border-[#1e3a5f] rounded focus:outline-none"
+                              />
+                            ) : (
+                              <span className="px-1 font-mono-tabular text-[11px] text-slate-700">
+                                {row.serie || <span className="text-slate-400">—</span>}
+                              </span>
+                            )}
+                          </td>
+                        </>
+                      )}
                       <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
                         {formattedFecha || <span className="text-slate-400">—</span>}
                       </td>

@@ -1,8 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   getProjectMeta,
+  projectSupportsTagSerie,
   type AuthSessionProfile,
   type IngresoAlmacen,
   type NewIngresoInput,
@@ -19,7 +26,12 @@ import {
   formatMatCode,
   resolveSequentialCodesForBatch,
 } from '../utils/codeGenerator';
-import { parseExcelTsv } from '../utils/excelParser';
+import {
+  downloadExcelTemplate,
+  normalizeHeaderKey,
+  parseExcelTsv,
+  parseSpreadsheetFile,
+} from '../utils/excelParser';
 import {
   formatFechaCorta,
   formatQuantity,
@@ -41,6 +53,49 @@ interface PreviewIngresoItem {
   autoAssigned: boolean;
 }
 
+interface IngresoColumnMap {
+  codigo: number;
+  descripcion: number;
+  und: number;
+  cant: number;
+  tag: number;
+  serie: number;
+  fecha: number;
+  doc: number;
+}
+
+function detectIngresoHeaderMap(row: string[]): IngresoColumnMap | null {
+  const keys = row.map((cell) => normalizeHeaderKey(cell));
+  const hasDesc = keys.some((k) => k.includes('descrip'));
+  const hasCode = keys.some((k) => k.includes('codigo') || k === 'code');
+  const hasCant = keys.some((k) => k.includes('cant') || k === 'qty');
+  const hasTag = keys.some((k) => k === 'tag');
+  const hasSerie = keys.some((k) => k.includes('serie') || k === 'sn');
+
+  if (!hasDesc && !hasCode && !hasCant && !hasTag && !hasSerie) {
+    return null;
+  }
+
+  const findCol = (matcher: (k: string) => boolean) => keys.findIndex(matcher);
+
+  return {
+    codigo: findCol((k) => k.includes('codigo') || k === 'code'),
+    descripcion: findCol((k) => k.includes('descrip')),
+    und: findCol((k) => k === 'und' || k.includes('unidad') || k === 'um'),
+    cant: findCol((k) => k.includes('cant') || k === 'qty'),
+    tag: findCol((k) => k === 'tag'),
+    serie: findCol((k) => k.includes('serie') || k === 'serial' || k === 'sn'),
+    fecha: findCol((k) => k.includes('fecha')),
+    doc: findCol(
+      (k) =>
+        k.includes('documento') ||
+        k.includes('guia') ||
+        k === 'doc' ||
+        k === 'remision'
+    ),
+  };
+}
+
 export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   isOpen,
   activeProject,
@@ -50,7 +105,14 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   onImported,
 }) => {
   const projectMeta = getProjectMeta(activeProject);
+  const showTagSerie = projectSupportsTagSerie(activeProject);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [rawText, setRawText] = useState('');
+  const [uploadedRows, setUploadedRows] = useState<string[][] | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+
   const [defaultFecha, setDefaultFecha] = useState('');
   const [defaultDocumento, setDefaultDocumento] = useState('');
   const [skipFirstRow, setSkipFirstRow] = useState(false);
@@ -68,6 +130,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
 
     const now = new Date();
     setRawText('');
+    setUploadedRows(null);
+    setUploadedFileName(null);
+    setReadingFile(false);
     setDefaultFecha(`${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`);
     setDefaultDocumento('');
     setSkipFirstRow(false);
@@ -97,36 +162,68 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
   }, [isOpen, activeProject]);
 
   const rawParsedIngresos = useMemo<NewIngresoInput[]>(() => {
-    if (!rawText.trim()) return [];
-    const parsedRows = parseExcelTsv(rawText);
+    const sourceRows =
+      uploadedRows !== null
+        ? uploadedRows
+        : rawText.trim()
+          ? parseExcelTsv(rawText)
+          : [];
+
+    if (sourceRows.length === 0) return [];
+
+    const firstHeaderMap = detectIngresoHeaderMap(sourceRows[0]);
+    const hasHeader = skipFirstRow || firstHeaderMap !== null;
+    const startIdx = hasHeader ? 1 : 0;
+
+    const getCell = (cols: string[], idx: number) =>
+      idx >= 0 && idx < cols.length ? (cols[idx] ?? '').trim() : '';
 
     const items: NewIngresoInput[] = [];
-    for (let i = 0; i < parsedRows.length; i += 1) {
-      const cols = parsedRows[i];
+    for (let i = startIdx; i < sourceRows.length; i += 1) {
+      const cols = sourceRows[i];
       if (cols.length < 2) continue;
 
-      if (i === 0) {
-        const c0 = (cols[0] ?? '').toLowerCase();
-        const c1 = (cols[1] ?? '').toLowerCase();
-        const c3 = (cols[3] ?? '').toLowerCase();
-        const headerSignal =
-          c0.includes('codigo') ||
-          c0.includes('código') ||
-          c1.includes('descrip') ||
-          c3.includes('cant');
-        if (skipFirstRow || headerSignal) {
-          continue;
-        }
-      }
+      let codigo = '';
+      let descripcion = '';
+      let und = '';
+      let cantRaw = '0';
+      let tag = '';
+      let serie = '';
+      let fechaCol = '';
+      let docCol = '';
 
-      const [
-        codigo = '',
-        descripcion = '',
-        und = '',
-        cantRaw = '0',
-        fechaCol = '',
-        docCol = '',
-      ] = cols;
+      if (firstHeaderMap) {
+        codigo = getCell(cols, firstHeaderMap.codigo);
+        descripcion = getCell(cols, firstHeaderMap.descripcion);
+        und = getCell(cols, firstHeaderMap.und);
+        cantRaw = getCell(cols, firstHeaderMap.cant) || '0';
+        if (showTagSerie) {
+          tag = getCell(cols, firstHeaderMap.tag);
+          serie = getCell(cols, firstHeaderMap.serie);
+        }
+        fechaCol = getCell(cols, firstHeaderMap.fecha);
+        docCol = getCell(cols, firstHeaderMap.doc);
+      } else if (showTagSerie) {
+        [
+          codigo = '',
+          descripcion = '',
+          und = '',
+          cantRaw = '0',
+          tag = '',
+          serie = '',
+          fechaCol = '',
+          docCol = '',
+        ] = cols;
+      } else {
+        [
+          codigo = '',
+          descripcion = '',
+          und = '',
+          cantRaw = '0',
+          fechaCol = '',
+          docCol = '',
+        ] = cols;
+      }
 
       if (!descripcion && !codigo) continue;
 
@@ -136,44 +233,126 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
         descripcion: descripcion.trim(),
         und: und.trim(),
         cant: parseNumericInput(cantRaw),
+        ...(showTagSerie
+          ? {
+              tag: tag.trim(),
+              serie: serie.trim(),
+            }
+          : {}),
         fecha_ingreso: fechaCol.trim() || defaultFecha.trim(),
         documento_guia: docCol.trim() || defaultDocumento.trim(),
         usuario_registro: resolveUserDisplayName(currentUser),
-        tipo_movimiento: 'CARGA MASIVA',
+        tipo_movimiento: 'INGRESO DESDE EXCEL',
       });
     }
     return items;
-  }, [rawText, skipFirstRow, defaultFecha, defaultDocumento, currentUser, activeProject]);
+  }, [
+    uploadedRows,
+    rawText,
+    skipFirstRow,
+    defaultFecha,
+    defaultDocumento,
+    currentUser,
+    activeProject,
+    showTagSerie,
+  ]);
 
   const activeCodeContext = useMemo(
-    () => dbCodeContext ?? buildIngresoCodeContext(existingIngresos),
-    [dbCodeContext, existingIngresos]
+    () => dbCodeContext ?? buildIngresoCodeContext(existingIngresos, activeProject),
+    [dbCodeContext, existingIngresos, activeProject]
   );
 
-  // Live preview with sequential MAT-XXXXX codes resolved immediately from Supabase max(MAT-XXXXX) + 1
   const previewIngresos = useMemo<PreviewIngresoItem[]>(() => {
     if (rawParsedIngresos.length === 0) return [];
     const resolved = resolveSequentialCodesForBatch(
       rawParsedIngresos,
-      activeCodeContext
+      activeCodeContext,
+      activeProject
     );
     return resolved.map((row, idx) => ({
       row,
       autoAssigned: rawParsedIngresos[idx].codigo.trim().length === 0,
     }));
-  }, [rawParsedIngresos, activeCodeContext]);
+  }, [rawParsedIngresos, activeCodeContext, activeProject]);
 
   if (!isOpen) return null;
+
+  const handleDownloadTemplate = () => {
+    if (showTagSerie) {
+      downloadExcelTemplate({
+        sheetName: 'Ingresos',
+        headers: [
+          'CODIGO',
+          'Descripción',
+          'Und',
+          'Cantidad',
+          'Tag',
+          'Serie',
+          'Fecha de Ingreso',
+          'Documento / Guía',
+        ],
+        colWidths: [16, 44, 10, 12, 18, 20, 18, 22],
+        filename: `Plantilla_Ingresos_${projectMeta.fileSlug}.xlsx`,
+      });
+    } else {
+      downloadExcelTemplate({
+        sheetName: 'Ingresos',
+        headers: [
+          'CODIGO',
+          'Descripción',
+          'Und',
+          'Cantidad',
+          'Fecha de Ingreso',
+          'Documento / Guía',
+        ],
+        colWidths: [16, 44, 10, 12, 18, 22],
+        filename: `Plantilla_Ingresos_${projectMeta.fileSlug}.xlsx`,
+      });
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setReadingFile(true);
+    setErrorMsg(null);
+    try {
+      const parsed = await parseSpreadsheetFile(file);
+      if (parsed.length === 0) {
+        setErrorMsg('El archivo seleccionado está vacío.');
+        setUploadedRows(null);
+        setUploadedFileName(null);
+      } else {
+        setUploadedRows(parsed);
+        setUploadedFileName(file.name);
+        setRawText('');
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `No se pudo leer el archivo: ${err.message}`
+          : 'No se pudo leer el archivo Excel o CSV.'
+      );
+      setUploadedRows(null);
+      setUploadedFileName(null);
+    } finally {
+      setReadingFile(false);
+    }
+  };
 
   const handleImport = async () => {
     const supabase = getSupabaseClient();
     if (!supabase) {
-      setErrorMsg('Configura la conexión a Supabase antes de importar.');
+      setErrorMsg('Configura la conexión a Supabase antes de realizar el ingreso.');
       return;
     }
     if (rawParsedIngresos.length === 0) {
       setErrorMsg(
-        'No se detectaron filas válidas. Copia desde Excel las columnas: CODIGO, Descripción, Und, Cant.'
+        showTagSerie
+          ? 'No se detectaron filas válidas. Sube un archivo .xlsx/.csv o pega columnas: CODIGO, Descripción, Und, Cantidad, Tag, Serie.'
+          : 'No se detectaron filas válidas. Sube un archivo .xlsx/.csv o pega columnas: CODIGO, Descripción, Und, Cant.'
       );
       return;
     }
@@ -182,7 +361,6 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     setErrorMsg(null);
     setProgressText('Consultando correlativo más alto en Supabase...');
 
-    // Re-fetch latest max(MAT-XXXXX) + existing descriptions right before insert
     const latestContext = await fetchDatabaseCodeContext(supabase, activeProject);
     if (latestContext.error) {
       setImporting(false);
@@ -194,12 +372,13 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     const userDisplay = resolveUserDisplayName(currentUser);
     const resolvedBatch = resolveSequentialCodesForBatch(
       rawParsedIngresos,
-      latestContext
+      latestContext,
+      activeProject
     ).map((row) => ({
       ...row,
       proyecto: activeProject,
       usuario_registro: userDisplay,
-      tipo_movimiento: 'CARGA MASIVA',
+      tipo_movimiento: 'INGRESO DESDE EXCEL',
     }));
 
     const batchSize = 250;
@@ -218,7 +397,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       let { error } = await supabase.from('ingresos_almacen').insert(payloadChunk);
       if (error && !stripTraceCols && isSchemaMissingError(error)) {
         const msg = (error.message ?? '').toLowerCase();
-        if (!msg.includes('proyecto')) {
+        if (!msg.includes('proyecto') && !msg.includes('tag') && !msg.includes('serie')) {
           stripTraceCols = true;
           const fallbackChunk = chunk.map(
             ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
@@ -235,16 +414,17 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
         return;
       }
 
-      // Yield briefly to keep UI responsive during very large pastes
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
     if (currentUser) {
       const auditEntries = resolvedBatch.map((row) => ({
-        tipo_movimiento: 'CARGA MASIVA',
+        tipo_movimiento: 'INGRESO DESDE EXCEL',
         detalle: `Ingreso masivo (${projectMeta.label}): [${row.codigo || 'S/C'}] ${row.descripcion} · Cant: ${formatQuantity(
           row.cant
-        )} ${row.und}${row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''}`,
+        )} ${row.und}${row.tag ? ` · Tag: ${row.tag}` : ''}${
+          row.serie ? ` · Serie: ${row.serie}` : ''
+        }${row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''}`,
       }));
       await recordAuditEvents(supabase, currentUser, activeProject, auditEntries);
     }
@@ -255,6 +435,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     onClose();
   };
 
+  const sampleCode1 = formatMatCode(1, activeProject);
+  const sampleCode2 = formatMatCode(2, activeProject);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 no-print"
@@ -262,19 +445,19 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       aria-modal="true"
       aria-labelledby="import-ingresos-title"
     >
-      <div className="bg-white border border-slate-300 rounded-md w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
+      <div className="bg-white border border-slate-300 rounded-md w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-lg">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#1e3a5f] text-white">
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-4 h-4 shrink-0" />
             <h2 id="import-ingresos-title" className="text-base font-semibold">
-              Importar Ingresos — {projectMeta.label} (Pegar desde Excel)
+              Ingreso desde Excel — {projectMeta.label}
             </h2>
           </div>
           <button
             type="button"
             disabled={importing}
             onClick={onClose}
-            aria-label="Cerrar importación de ingresos"
+            aria-label="Cerrar ingreso de materiales"
             className="p-1 text-white/80 hover:text-white rounded transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="w-4 h-4" />
@@ -282,21 +465,81 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-md">
+            <div className="text-xs text-slate-700">
+              <strong className="text-slate-900">Ingreso desde archivo:</strong>{' '}
+              descarga la plantilla limpia para <strong>{projectMeta.label}</strong> o sube tu archivo <code className="font-mono-tabular">.xlsx</code> / <code className="font-mono-tabular">.csv</code>.
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={handleDownloadTemplate}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] bg-white hover:bg-slate-100 border border-[#1e3a5f]/35 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Descargar Plantilla Excel (.xlsx)
+              </button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={(e) => {
+                  void handleFileChange(e);
+                }}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={importing || readingFile}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                {readingFile ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                Subir Archivo Excel (.xlsx / .csv)
+              </button>
+            </div>
+          </div>
+
+          {uploadedFileName && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-emerald-50 border border-emerald-300 rounded-md text-xs text-emerald-950">
+              <span>
+                Archivo cargado: <strong className="font-mono-tabular">{uploadedFileName}</strong> ({previewIngresos.length} fila(s) válidas detectadas)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadedRows(null);
+                  setUploadedFileName(null);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 border border-emerald-300 rounded cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                Quitar archivo
+              </button>
+            </div>
+          )}
+
           <div className="text-xs text-slate-600 space-y-1.5">
             <p>
-              Copia y pega desde tu hoja de cálculo las{' '}
-              <span className="font-semibold text-slate-900">4 columnas exactas</span>{' '}
-              (soporta celdas multilínea). Si la columna{' '}
+              O pega directamente desde tu hoja de cálculo (soporta celdas multilínea). Si la columna{' '}
               <strong className="text-slate-900">CODIGO</strong> viene vacía, se generará
               automáticamente un código correlativo único{' '}
               <span className="font-mono-tabular font-semibold text-[#1e3a5f]">
-                MAT00001
+                {sampleCode1}
               </span>{' '}
-              o se reutilizará el código existente si la Descripción ya está registrada:
+              o se reutilizará el código existente si la Descripción ya está registrada en{' '}
+              <strong>{projectMeta.label}</strong>:
             </p>
             <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded font-mono-tabular text-[11px] text-slate-800 overflow-x-auto whitespace-nowrap">
-              CODIGO (opcional) &nbsp;|&nbsp; Descripción &nbsp;|&nbsp; Und &nbsp;|&nbsp; Cant.
-              &nbsp;|&nbsp; [Fecha de Ingreso] &nbsp;|&nbsp; [Documento / Guía]
+              {showTagSerie
+                ? 'CODIGO (opcional) | Descripción | Und | Cantidad | Tag | Serie | [Fecha de Ingreso] | [Documento / Guía]'
+                : 'CODIGO (opcional) | Descripción | Und | Cant. | [Fecha de Ingreso] | [Documento / Guía]'}
             </div>
           </div>
 
@@ -337,10 +580,20 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           </div>
 
           <textarea
-            rows={7}
+            rows={5}
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            placeholder={`\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\nMAT00002\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`}
+            onChange={(e) => {
+              setRawText(e.target.value);
+              if (uploadedRows !== null && e.target.value.trim()) {
+                setUploadedRows(null);
+                setUploadedFileName(null);
+              }
+            }}
+            placeholder={
+              showTagSerie
+                ? `\tTRANSMISOR DE PRESION\tUND\t2\tPT-101\tSN-001\n${sampleCode2}\tDETECTOR DE GAS\tUND\t4\tGD-201\tSN-002`
+                : `\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\n${sampleCode2}\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`
+            }
             className="w-full p-3 text-xs font-mono-tabular border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
           />
 
@@ -360,7 +613,8 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                 {loadingContext
                   ? 'Consultando correlativo en Supabase...'
                   : `Siguiente código disponible: ${formatMatCode(
-                      activeCodeContext.maxSequence + 1
+                      activeCodeContext.maxSequence + 1,
+                      activeProject
                     )}`}
               </span>
               <span className="font-semibold text-slate-900">
@@ -391,8 +645,18 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                         Und
                       </th>
                       <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-right">
-                        Cant.
+                        Cantidad
                       </th>
+                      {showTagSerie && (
+                        <>
+                          <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                            Tag
+                          </th>
+                          <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                            Serie
+                          </th>
+                        </>
+                      )}
                       <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
                         Fecha de Ingreso
                       </th>
@@ -413,7 +677,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                             </span>
                           )}
                         </td>
-                        <td className="px-2.5 py-1 border-r border-slate-200 max-w-[280px] truncate">
+                        <td className="px-2.5 py-1 border-r border-slate-200 max-w-[260px] truncate">
                           {row.descripcion}
                         </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 text-center uppercase">
@@ -422,6 +686,16 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                         <td className="px-2.5 py-1 border-r border-slate-200 text-right font-mono-tabular font-semibold">
                           {formatQuantity(row.cant)}
                         </td>
+                        {showTagSerie && (
+                          <>
+                            <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
+                              {row.tag || '—'}
+                            </td>
+                            <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
+                              {row.serie || '—'}
+                            </td>
+                          </>
+                        )}
                         <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
                           {row.fecha_ingreso || '—'}
                         </td>
@@ -443,9 +717,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
         </div>
 
         <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
-          <span className="text-xs text-slate-600">
-            {progressText ?? ''}
-          </span>
+          <span className="text-xs text-slate-600">{progressText ?? ''}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"

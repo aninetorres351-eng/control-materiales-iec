@@ -565,7 +565,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                         className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-cyan-700 hover:bg-cyan-600 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <FileSpreadsheet className="w-4 h-4" />
-                        Importar Materiales (Pegar desde Excel)
+                        Ingreso de Materiales (Excel / Pegar)
                       </button>
                     </div>
                   ) : (

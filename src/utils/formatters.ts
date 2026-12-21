@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import {
   getProjectMeta,
+  projectSupportsTagSerie,
   type HistorialAuditoria,
   type IngresoAlmacen,
   type MasterStockItem,
@@ -246,88 +247,169 @@ export function exportWorkbookToXlsx(params: {
     ingresos,
     salidas,
     auditLogs = [],
-    proyecto = 'ELECTRICO',
+    proyecto = 'IEC',
     filename,
   } = params;
   const projectMeta = getProjectMeta(proyecto);
+  const showTagSerie = projectSupportsTagSerie(proyecto);
 
   const workbook = XLSX.utils.book_new();
 
   // Sheet 1: Master_General
-  const masterHeaders = [
-    'CODIGO',
-    'Descripción',
-    'Und',
-    'TOTAL INGRESADO',
-    'TOTAL SALIDAS',
-    'STOCK ACTUAL',
-    'ESTADO DE STOCK',
-  ];
+  const masterHeaders = showTagSerie
+    ? [
+        'CODIGO',
+        'Descripción',
+        'Und',
+        'TOTAL INGRESADO',
+        'Tag',
+        'Serie',
+        'TOTAL SALIDAS',
+        'STOCK ACTUAL',
+        'ESTADO DE STOCK',
+      ]
+    : [
+        'CODIGO',
+        'Descripción',
+        'Und',
+        'TOTAL INGRESADO',
+        'TOTAL SALIDAS',
+        'STOCK ACTUAL',
+        'ESTADO DE STOCK',
+      ];
   const masterData = [
     masterHeaders,
-    ...masterItems.map((item) => [
-      item.codigo,
-      item.descripcion,
-      item.und,
-      item.totalIngresado,
-      item.totalSalidas,
-      item.stockActual,
-      item.estadoStock,
-    ]),
+    ...masterItems.map((item) =>
+      showTagSerie
+        ? [
+            item.codigo,
+            item.descripcion,
+            item.und,
+            item.totalIngresado,
+            item.tag ?? '',
+            item.serie ?? '',
+            item.totalSalidas,
+            item.stockActual,
+            item.estadoStock,
+          ]
+        : [
+            item.codigo,
+            item.descripcion,
+            item.und,
+            item.totalIngresado,
+            item.totalSalidas,
+            item.stockActual,
+            item.estadoStock,
+          ]
+    ),
   ];
   const wsMaster = XLSX.utils.aoa_to_sheet(masterData);
-  wsMaster['!cols'] = [
-    { wch: 16 },
-    { wch: 52 },
-    { wch: 10 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 16 },
-  ];
+  wsMaster['!cols'] = showTagSerie
+    ? [
+        { wch: 16 },
+        { wch: 52 },
+        { wch: 10 },
+        { wch: 18 },
+        { wch: 18 },
+        { wch: 20 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 16 },
+      ]
+    : [
+        { wch: 16 },
+        { wch: 52 },
+        { wch: 10 },
+        { wch: 18 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 16 },
+      ];
   XLSX.utils.book_append_sheet(workbook, wsMaster, 'Master_General');
 
   // Sheet 2: Ingresos
-  const ingresosHeaders = [
-    'CODIGO',
-    'Descripción',
-    'Und',
-    'Cant.',
-    'Fecha de Ingreso',
-    'Hora de Ingreso',
-    'Documento / Guía',
-    'Tipo de Movimiento',
-    'Usuario Responsable',
-  ];
+  const ingresosHeaders = showTagSerie
+    ? [
+        'CODIGO',
+        'Descripción',
+        'Und',
+        'Cant.',
+        'Tag',
+        'Serie',
+        'Fecha de Ingreso',
+        'Hora de Ingreso',
+        'Documento / Guía',
+        'Tipo de Movimiento',
+        'Usuario Responsable',
+      ]
+    : [
+        'CODIGO',
+        'Descripción',
+        'Und',
+        'Cant.',
+        'Fecha de Ingreso',
+        'Hora de Ingreso',
+        'Documento / Guía',
+        'Tipo de Movimiento',
+        'Usuario Responsable',
+      ];
   const ingresosData = [
     ingresosHeaders,
     ...ingresos.map((row) => {
       const parsedIng = parseDispatchDateTime(row.fecha_ingreso);
-      return [
-        row.codigo,
-        row.descripcion,
-        row.und,
-        row.cant,
-        parsedIng.ddmmyyyy || row.fecha_ingreso,
-        parsedIng.hms,
-        row.documento_guia,
-        row.tipo_movimiento,
-        row.usuario_registro,
-      ];
+      return showTagSerie
+        ? [
+            row.codigo,
+            row.descripcion,
+            row.und,
+            row.cant,
+            row.tag ?? '',
+            row.serie ?? '',
+            parsedIng.ddmmyyyy || row.fecha_ingreso,
+            parsedIng.hms,
+            row.documento_guia,
+            row.tipo_movimiento,
+            row.usuario_registro,
+          ]
+        : [
+            row.codigo,
+            row.descripcion,
+            row.und,
+            row.cant,
+            parsedIng.ddmmyyyy || row.fecha_ingreso,
+            parsedIng.hms,
+            row.documento_guia,
+            row.tipo_movimiento,
+            row.usuario_registro,
+          ];
     }),
   ];
   const wsIngresos = XLSX.utils.aoa_to_sheet(ingresosData);
-  wsIngresos['!cols'] = [
-    { wch: 16 },
-    { wch: 48 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 22 },
-    { wch: 24 },
-    { wch: 26 },
-  ];
+  wsIngresos['!cols'] = showTagSerie
+    ? [
+        { wch: 16 },
+        { wch: 48 },
+        { wch: 10 },
+        { wch: 12 },
+        { wch: 18 },
+        { wch: 20 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 22 },
+        { wch: 24 },
+        { wch: 26 },
+      ]
+    : [
+        { wch: 16 },
+        { wch: 48 },
+        { wch: 10 },
+        { wch: 12 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 22 },
+        { wch: 24 },
+        { wch: 26 },
+      ];
   XLSX.utils.book_append_sheet(workbook, wsIngresos, 'Ingresos');
 
   // Sheet 3: Salidas_Isometricos
@@ -461,7 +543,7 @@ export function exportSalidasToXlsx(params: {
   proyecto?: ProjectCode;
   filename?: string;
 }): void {
-  const { salidas, masterItems, proyecto = 'ELECTRICO', filename } = params;
+  const { salidas, masterItems, proyecto = 'IEC', filename } = params;
   const projectMeta = getProjectMeta(proyecto);
 
   const codeByDesc = new Map<string, string>();

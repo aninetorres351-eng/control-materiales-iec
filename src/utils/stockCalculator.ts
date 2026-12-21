@@ -46,15 +46,36 @@ export function calculateMasterStock(
     }
   }
 
+  const appendUniqueMeta = (list: string[], rawValue?: string) => {
+    const clean = (rawValue ?? '').trim();
+    if (!clean) return;
+    if (!list.some((existing) => existing.toUpperCase() === clean.toUpperCase())) {
+      list.push(clean);
+    }
+  };
+
   // 2. Group ingresos uniquely by normalized Description (and Codigo if distinct non-empty codes exist)
   const descBuckets = new Map<
     string,
     {
       codedGroups: Map<
         string,
-        { codigo: string; descripcion: string; und: string; totalIngresado: number }
+        {
+          codigo: string;
+          descripcion: string;
+          und: string;
+          tags: string[];
+          series: string[];
+          totalIngresado: number;
+        }
       >;
-      uncoded: { descripcion: string; und: string; totalIngresado: number } | null;
+      uncoded: {
+        descripcion: string;
+        und: string;
+        tags: string[];
+        series: string[];
+        totalIngresado: number;
+      } | null;
     }
   >();
 
@@ -77,11 +98,19 @@ export function calculateMasterStock(
       if (existing) {
         existing.totalIngresado = roundQty(existing.totalIngresado + qty);
         if (!existing.und && ing.und.trim()) existing.und = ing.und.trim();
+        appendUniqueMeta(existing.tags, ing.tag);
+        appendUniqueMeta(existing.series, ing.serie);
       } else {
+        const tags: string[] = [];
+        const series: string[] = [];
+        appendUniqueMeta(tags, ing.tag);
+        appendUniqueMeta(series, ing.serie);
         bucket.codedGroups.set(normCode, {
           codigo: ing.codigo.trim(),
           descripcion: ing.descripcion.trim() || ing.codigo.trim(),
           und: ing.und.trim(),
+          tags,
+          series,
           totalIngresado: roundQty(qty),
         });
       }
@@ -89,10 +118,18 @@ export function calculateMasterStock(
       if (bucket.uncoded) {
         bucket.uncoded.totalIngresado = roundQty(bucket.uncoded.totalIngresado + qty);
         if (!bucket.uncoded.und && ing.und.trim()) bucket.uncoded.und = ing.und.trim();
+        appendUniqueMeta(bucket.uncoded.tags, ing.tag);
+        appendUniqueMeta(bucket.uncoded.series, ing.serie);
       } else {
+        const tags: string[] = [];
+        const series: string[] = [];
+        appendUniqueMeta(tags, ing.tag);
+        appendUniqueMeta(series, ing.serie);
         bucket.uncoded = {
           descripcion: ing.descripcion.trim(),
           und: ing.und.trim(),
+          tags,
+          series,
           totalIngresado: roundQty(qty),
         };
       }
@@ -112,6 +149,10 @@ export function calculateMasterStock(
         coded.totalIngresado + bucket.uncoded.totalIngresado
       );
       const und = coded.und || bucket.uncoded.und;
+      const mergedTags = [...coded.tags];
+      bucket.uncoded.tags.forEach((t) => appendUniqueMeta(mergedTags, t));
+      const mergedSeries = [...coded.series];
+      bucket.uncoded.series.forEach((s) => appendUniqueMeta(mergedSeries, s));
       const totalSalidas = salidasByDesc.get(bucketKey) ?? 0;
       const stockActual = roundQty(mergedIngresado - totalSalidas);
 
@@ -121,6 +162,8 @@ export function calculateMasterStock(
         codigo: coded.codigo,
         descripcion: coded.descripcion,
         und,
+        tag: mergedTags.join(', '),
+        serie: mergedSeries.join(', '),
         totalIngresado: mergedIngresado,
         totalSalidas,
         stockActual,
@@ -143,6 +186,8 @@ export function calculateMasterStock(
           codigo: coded.codigo,
           descripcion: coded.descripcion,
           und: coded.und,
+          tag: coded.tags.join(', '),
+          serie: coded.series.join(', '),
           totalIngresado: coded.totalIngresado,
           totalSalidas: assignedSalidas,
           stockActual,
@@ -169,6 +214,8 @@ export function calculateMasterStock(
         codigo: '',
         descripcion: bucket.uncoded.descripcion,
         und: bucket.uncoded.und,
+        tag: bucket.uncoded.tags.join(', '),
+        serie: bucket.uncoded.series.join(', '),
         totalIngresado: bucket.uncoded.totalIngresado,
         totalSalidas,
         stockActual,

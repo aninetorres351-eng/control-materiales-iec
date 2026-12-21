@@ -6,36 +6,48 @@ export interface ProjectMeta {
   headerLabel: string;
   subtitle: string;
   fileSlug: string;
+  codePrefix: string;
+  supportsTagSerie: boolean;
 }
 
 export const PROJECTS: ProjectMeta[] = [
-  {
-    code: 'ELECTRICO',
-    label: 'ELÉCTRICO',
-    headerLabel: 'PROYECTO ELÉCTRICO',
-    subtitle: 'PROYECTO ELÉCTRICO - PLANTA DE GAS MALVINAS',
-    fileSlug: 'ELECTRICO',
-  },
   {
     code: 'IEC',
     label: 'IEC',
     headerLabel: 'PROYECTO IEC',
     subtitle: 'PROYECTO IEC - PLANTA DE GAS MALVINAS',
     fileSlug: 'IEC',
+    codePrefix: 'MAT',
+    supportsTagSerie: false,
+  },
+  {
+    code: 'ELECTRICO',
+    label: 'IEC - E&I',
+    headerLabel: 'PROYECTO IEC - E&I',
+    subtitle: 'PROYECTO IEC - E&I - PLANTA DE GAS MALVINAS',
+    fileSlug: 'IEC_EI',
+    codePrefix: 'IECEI',
+    supportsTagSerie: true,
   },
   {
     code: 'F&G',
-    label: 'F&G',
-    headerLabel: 'PROYECTO F&G',
-    subtitle: 'PROYECTO F&G - PLANTA DE GAS MALVINAS',
-    fileSlug: 'FG',
+    label: 'F&G - E&I',
+    headerLabel: 'PROYECTO F&G - E&I',
+    subtitle: 'PROYECTO F&G - E&I - PLANTA DE GAS MALVINAS',
+    fileSlug: 'FG_EI',
+    codePrefix: 'FGEI',
+    supportsTagSerie: true,
   },
 ];
 
-export const DEFAULT_PROJECT: ProjectCode = 'ELECTRICO';
+export const DEFAULT_PROJECT: ProjectCode = 'IEC';
 
 export function getProjectMeta(code: ProjectCode): ProjectMeta {
   return PROJECTS.find((p) => p.code === code) ?? PROJECTS[0];
+}
+
+export function projectSupportsTagSerie(code: ProjectCode): boolean {
+  return getProjectMeta(code).supportsTagSerie;
 }
 
 export type EstadoMaterial = 'POR RETIRAR' | 'RETIRADO';
@@ -89,6 +101,8 @@ export interface MaterialIsometrico {
   estado: EstadoMaterial;
   usuario_registro: string;
   tipo_movimiento: string;
+  tag?: string;
+  serie?: string;
   firma_recepcion?: string;
   firma_timestamp?: string;
   created_at?: string;
@@ -103,6 +117,8 @@ export interface IngresoAlmacen {
   descripcion: string;
   und: string;
   cant: number;
+  tag?: string;
+  serie?: string;
   fecha_ingreso: string;
   documento_guia: string;
   usuario_registro: string;
@@ -131,6 +147,8 @@ export interface MasterStockItem {
   codigo: string;
   descripcion: string;
   und: string;
+  tag?: string;
+  serie?: string;
   totalIngresado: number;
   totalSalidas: number;
   stockActual: number;

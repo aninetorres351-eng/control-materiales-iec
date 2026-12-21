@@ -7,6 +7,7 @@ interface MasterStockTableProps {
   items: MasterStockItem[];
   totalCount: number;
   loading: boolean;
+  showTagSerie?: boolean;
   selectedKeys: string[];
   onToggleSelectKey: (key: string) => void;
   onToggleSelectAllVisible: () => void;
@@ -18,12 +19,14 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
   items,
   totalCount,
   loading,
+  showTagSerie = false,
   selectedKeys,
   onToggleSelectKey,
   onToggleSelectAllVisible,
   onOpenBarcode,
   onClearFilters,
 }) => {
+  const columnCount = showTagSerie ? 11 : 9;
   const allVisibleSelected =
     items.length > 0 && items.every((item) => selectedKeys.includes(item.key));
 
@@ -54,6 +57,16 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
               <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
                 TOTAL INGRESADO
               </th>
+              {showTagSerie && (
+                <>
+                  <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+                    Tag
+                  </th>
+                  <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+                    Serie
+                  </th>
+                </>
+              )}
               <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-36">
                 TOTAL SALIDAS
               </th>
@@ -73,7 +86,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
             {loading ? (
               Array.from({ length: 7 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-slate-200 bg-white">
-                  {Array.from({ length: 9 }).map((__, cIdx) => (
+                  {Array.from({ length: columnCount }).map((__, cIdx) => (
                     <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
                       <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
                     </td>
@@ -82,7 +95,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
               ))
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-6 py-14 text-center bg-white">
+                <td colSpan={columnCount} className="px-6 py-14 text-center bg-white">
                   {totalCount === 0 ? (
                     <div className="max-w-md mx-auto">
                       <Package className="w-9 h-9 text-slate-400 mx-auto mb-3" />
@@ -90,7 +103,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                         Sin materiales consolidados en Master General
                       </h3>
                       <p className="text-sm text-slate-600">
-                        Registra o importa materiales en la pestaña{' '}
+                        Registra o ingresa materiales en la pestaña{' '}
                         <strong className="text-slate-800">INGRESOS DE ALMACÉN</strong> para
                         calcular el stock disponible en tiempo real.
                       </p>
@@ -160,6 +173,16 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                     <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-medium text-slate-800 whitespace-nowrap">
                       {formatQuantity(item.totalIngresado)}
                     </td>
+                    {showTagSerie && (
+                      <>
+                        <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                          {item.tag || <span className="text-slate-400">—</span>}
+                        </td>
+                        <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                          {item.serie || <span className="text-slate-400">—</span>}
+                        </td>
+                      </>
+                    )}
                     <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-medium text-slate-800 whitespace-nowrap">
                       {formatQuantity(item.totalSalidas)}
                     </td>
