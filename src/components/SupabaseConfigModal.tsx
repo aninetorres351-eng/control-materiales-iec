@@ -282,7 +282,7 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({
             <div className="pt-4 border-t border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-800">
-                  SQL para crear tablas (trabajadores, materiales_isometrico, ingresos_almacen, perfiles y historial_auditoria)
+                  SQL para crear tablas (trabajadores, materiales_isometrico, ingresos_almacen, perfiles, historial_auditoria y respaldos_diarios)
                 </span>
                 <button
                   type="button"

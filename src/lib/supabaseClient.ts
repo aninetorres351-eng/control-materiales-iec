@@ -258,6 +258,23 @@ CREATE POLICY "Insercion auditoria autenticados" ON public.historial_auditoria
 
 ${PROYECTOS_SETUP_SQL}`;
 
+export const RESPALDOS_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para habilitar la tabla de respaldos diarios (últimos 7 días)
+CREATE TABLE IF NOT EXISTS public.respaldos_diarios (
+  fecha TEXT PRIMARY KEY,
+  datos JSONB NOT NULL,
+  resumen JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_respaldos_diarios_created_at
+  ON public.respaldos_diarios (created_at DESC);
+
+ALTER TABLE public.respaldos_diarios ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Acceso respaldos autenticados" ON public.respaldos_diarios;
+CREATE POLICY "Acceso respaldos autenticados" ON public.respaldos_diarios
+  FOR ALL TO authenticated USING (true) WITH CHECK (true);`;
+
 export const SUPABASE_SETUP_SQL = `-- Ejecutar en el SQL Editor de Supabase para Control de Materiales (IEC, IEC - E&I, F&G - E&I) - Planta de Gas Malvinas
 
 CREATE TABLE IF NOT EXISTS public.trabajadores (
@@ -341,4 +358,6 @@ CREATE POLICY "Acceso ingresos autenticados" ON public.ingresos_almacen
 ${PERFILES_SETUP_SQL}
 
 ${AUDITORIA_SETUP_SQL}
+
+${RESPALDOS_SETUP_SQL}
 `;

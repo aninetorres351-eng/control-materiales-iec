@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Copy,
   Database,
+  DatabaseBackup,
   Download,
   FileSpreadsheet,
   KeyRound,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuditHistoryPanel } from './components/AuditHistoryPanel';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { BarcodeA4PrintModal } from './components/BarcodeA4PrintModal';
 import { BarcodeLabelModal } from './components/BarcodeLabelModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
@@ -67,6 +69,16 @@ import {
   type ProjectCode,
   type Trabajador,
 } from './types/database';
+import {
+  buildFullBackupPayload,
+  checkTodayCloudBackupExists,
+  getBackupFilename,
+  getLastBackupInfo,
+  markLocalBackupCompleted,
+  saveDailySnapshotToSupabase,
+  triggerJsonDownload,
+  type LastBackupInfo,
+} from './utils/backupService';
 import {
   isSchemaMissingError,
   recordAuditEvents,
@@ -152,6 +164,11 @@ export function App() {
   const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
   const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState<boolean>(false);
+  const [isBackupOpen, setIsBackupOpen] = useState<boolean>(false);
+  const [lastBackupInfo, setLastBackupInfo] = useState<LastBackupInfo>(() =>
+    getLastBackupInfo()
+  );
+  const autoBackupKeyRef = useRef<string>('');
   const [barcodeItem, setBarcodeItem] = useState<MasterStockItem | null>(null);
   const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
   const [isA4PreviewOpen, setIsA4PreviewOpen] = useState<boolean>(false);
@@ -577,6 +594,44 @@ export function App() {
     }
   }, [currentUser, loadAllData, configVersion]);
 
+  // Automatic daily local JSON download & Supabase 7-day snapshot on open/login
+  useEffect(() => {
+    if (!currentUser || !isConfigured) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const todayYmd = getPeruTodayYmd();
+    const runKey = `${currentUser.id}::${todayYmd}`;
+    if (autoBackupKeyRef.current === runKey) return;
+    autoBackupKeyRef.current = runKey;
+
+    const runDailyAutoBackup = async () => {
+      try {
+        const localInfo = getLastBackupInfo();
+        setLastBackupInfo(localInfo);
+
+        if (!localInfo.isToday) {
+          const { payload } = await buildFullBackupPayload(supabase, currentUser);
+          triggerJsonDownload(payload, getBackupFilename(payload.fecha));
+          const updated = markLocalBackupCompleted(payload.fecha);
+          setLastBackupInfo(updated);
+          await saveDailySnapshotToSupabase(supabase, payload);
+          return;
+        }
+
+        const cloudCheck = await checkTodayCloudBackupExists(supabase, todayYmd);
+        if (!cloudCheck.missingTable && !cloudCheck.exists) {
+          const { payload } = await buildFullBackupPayload(supabase, currentUser);
+          await saveDailySnapshotToSupabase(supabase, payload);
+        }
+      } catch {
+        // Auto-backup failures must never block normal warehouse operations
+      }
+    };
+
+    void runDailyAutoBackup();
+  }, [currentUser, isConfigured, configVersion]);
+
   const handleSignOut = async () => {
     const supabase = getSupabaseClient();
     setIsConfigOpen(false);
@@ -584,6 +639,8 @@ export function App() {
     setIsImportOpen(false);
     setIsImportIngresosOpen(false);
     setIsChangePasswordOpen(false);
+    setIsBackupOpen(false);
+    autoBackupKeyRef.current = '';
     setActiveTab('salidas');
     setBarcodeItem(null);
     setSelectedMasterKeys([]);
@@ -2111,6 +2168,25 @@ export function App() {
 
             <PWAInstallButton variant="header" />
 
+            <button
+              type="button"
+              onClick={() => setIsBackupOpen(true)}
+              title={
+                lastBackupInfo.formattedDateTime
+                  ? `Último respaldo: ${lastBackupInfo.formattedDateTime}`
+                  : 'Abrir panel de Respaldo Diario y Restauración'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-cyan-100 bg-[#173f63]/80 hover:bg-[#1e507c] border border-cyan-500/35 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <DatabaseBackup className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              <span className="flex flex-col items-start leading-none">
+                <span className="text-[11px] font-semibold text-white">Respaldo</span>
+                <span className="text-[9px] font-mono-tabular text-cyan-200/85 mt-0.5">
+                  {lastBackupInfo.shortLabel ?? 'Pendiente'}
+                </span>
+              </span>
+            </button>
+
             {isAdmin && (
               <button
                 type="button"
@@ -3069,6 +3145,18 @@ export function App() {
         userName={currentUser.nombre}
         userEmail={currentUser.email}
         onClose={() => setIsChangePasswordOpen(false)}
+      />
+
+      <BackupRestoreModal
+        isOpen={isBackupOpen}
+        isConfigured={isConfigured}
+        isAdmin={isAdmin}
+        currentUser={currentUser}
+        activeProject={activeProject}
+        lastBackupInfo={lastBackupInfo}
+        onLastBackupUpdated={setLastBackupInfo}
+        onRestored={loadAllData}
+        onClose={() => setIsBackupOpen(false)}
       />
 
       {/* Admin-only Critical Configuration & Bulk Clear Modals */}
