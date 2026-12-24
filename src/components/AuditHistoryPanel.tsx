@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardList,
   Copy,
+  FileText,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ interface AuditHistoryPanelProps {
   isConfigured: boolean;
   missingAuditSchema: boolean;
   onRefresh: () => Promise<void>;
+  onOpenKardex?: () => void;
 }
 
 function getMovementBadgeStyle(tipo: string): string {
@@ -101,6 +103,7 @@ export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
   isConfigured,
   missingAuditSchema,
   onRefresh,
+  onOpenKardex,
 }) => {
   const projectMeta = getProjectMeta(activeProject);
   const [filterDetalle, setFilterDetalle] = useState('');
@@ -197,17 +200,30 @@ export const AuditHistoryPanel: React.FC<AuditHistoryPanelProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            void onRefresh();
-          }}
-          disabled={!isConfigured || loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Actualizar
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenKardex && (
+            <button
+              type="button"
+              onClick={onOpenKardex}
+              disabled={!isConfigured}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-cyan-300" />
+              Kardex por Personal
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void onRefresh();
+            }}
+            disabled={!isConfigured || loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Actualizar
+          </button>
+        </div>
       </section>
 
       {missingAuditSchema && (

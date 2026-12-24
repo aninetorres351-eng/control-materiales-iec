@@ -10,6 +10,7 @@ import {
   DatabaseBackup,
   Download,
   FileSpreadsheet,
+  FileText,
   KeyRound,
   Layers,
   Loader2,
@@ -34,6 +35,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { ImportIngresosModal } from './components/ImportIngresosModal';
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
 import { IngresosTable } from './components/IngresosTable';
+import { KardexPersonalModal } from './components/KardexPersonalModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MasterStockTable } from './components/MasterStockTable';
 import { MaterialsTable } from './components/MaterialsTable';
@@ -165,6 +167,7 @@ export function App() {
   const [isImportIngresosOpen, setIsImportIngresosOpen] = useState<boolean>(false);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState<boolean>(false);
   const [isBackupOpen, setIsBackupOpen] = useState<boolean>(false);
+  const [isKardexOpen, setIsKardexOpen] = useState<boolean>(false);
   const [lastBackupInfo, setLastBackupInfo] = useState<LastBackupInfo>(() =>
     getLastBackupInfo()
   );
@@ -640,6 +643,7 @@ export function App() {
     setIsImportIngresosOpen(false);
     setIsChangePasswordOpen(false);
     setIsBackupOpen(false);
+    setIsKardexOpen(false);
     autoBackupKeyRef.current = '';
     setActiveTab('salidas');
     setBarcodeItem(null);
@@ -2577,6 +2581,16 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setIsKardexOpen(true)}
+                  disabled={!isConfigured}
+                  title="Generar Kardex Individual de Materiales Entregados por Trabajador (PDF A4)"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1e3a5f] hover:bg-[#162d4a] rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-cyan-300" />
+                  Kardex por Personal
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     exportSalidasToXlsx({
                       salidas: filteredMaterials,
@@ -3088,6 +3102,7 @@ export function App() {
             isConfigured={isConfigured}
             missingAuditSchema={missingAuditSchema}
             onRefresh={loadAllData}
+            onOpenKardex={() => setIsKardexOpen(true)}
           />
         )}
 
@@ -3157,6 +3172,15 @@ export function App() {
         onLastBackupUpdated={setLastBackupInfo}
         onRestored={loadAllData}
         onClose={() => setIsBackupOpen(false)}
+      />
+
+      <KardexPersonalModal
+        isOpen={isKardexOpen}
+        isConfigured={isConfigured}
+        currentUser={currentUser}
+        initialProject="TODOS"
+        initialDni={activeTab === 'salidas' ? filterDni : ''}
+        onClose={() => setIsKardexOpen(false)}
       />
 
       {/* Admin-only Critical Configuration & Bulk Clear Modals */}
