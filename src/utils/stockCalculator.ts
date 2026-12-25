@@ -67,6 +67,7 @@ export function calculateMasterStock(
           und: string;
           tags: string[];
           series: string[];
+          ubicaciones: string[];
           totalIngresado: number;
         }
       >;
@@ -75,6 +76,7 @@ export function calculateMasterStock(
         und: string;
         tags: string[];
         series: string[];
+        ubicaciones: string[];
         totalIngresado: number;
       } | null;
     }
@@ -101,17 +103,21 @@ export function calculateMasterStock(
         if (!existing.und && ing.und.trim()) existing.und = ing.und.trim();
         appendUniqueMeta(existing.tags, ing.tag);
         appendUniqueMeta(existing.series, ing.serie);
+        appendUniqueMeta(existing.ubicaciones, ing.ubicacion);
       } else {
         const tags: string[] = [];
         const series: string[] = [];
+        const ubicaciones: string[] = [];
         appendUniqueMeta(tags, ing.tag);
         appendUniqueMeta(series, ing.serie);
+        appendUniqueMeta(ubicaciones, ing.ubicacion);
         bucket.codedGroups.set(normCode, {
           codigo: ing.codigo.trim(),
           descripcion: ing.descripcion.trim() || ing.codigo.trim(),
           und: ing.und.trim(),
           tags,
           series,
+          ubicaciones,
           totalIngresado: roundQty(qty),
         });
       }
@@ -121,16 +127,20 @@ export function calculateMasterStock(
         if (!bucket.uncoded.und && ing.und.trim()) bucket.uncoded.und = ing.und.trim();
         appendUniqueMeta(bucket.uncoded.tags, ing.tag);
         appendUniqueMeta(bucket.uncoded.series, ing.serie);
+        appendUniqueMeta(bucket.uncoded.ubicaciones, ing.ubicacion);
       } else {
         const tags: string[] = [];
         const series: string[] = [];
+        const ubicaciones: string[] = [];
         appendUniqueMeta(tags, ing.tag);
         appendUniqueMeta(series, ing.serie);
+        appendUniqueMeta(ubicaciones, ing.ubicacion);
         bucket.uncoded = {
           descripcion: ing.descripcion.trim(),
           und: ing.und.trim(),
           tags,
           series,
+          ubicaciones,
           totalIngresado: roundQty(qty),
         };
       }
@@ -154,6 +164,8 @@ export function calculateMasterStock(
       bucket.uncoded.tags.forEach((t) => appendUniqueMeta(mergedTags, t));
       const mergedSeries = [...coded.series];
       bucket.uncoded.series.forEach((s) => appendUniqueMeta(mergedSeries, s));
+      const mergedUbicaciones = [...coded.ubicaciones];
+      bucket.uncoded.ubicaciones.forEach((u) => appendUniqueMeta(mergedUbicaciones, u));
       const totalSalidas = salidasByDesc.get(bucketKey) ?? 0;
       const stockActual = roundQty(mergedIngresado - totalSalidas);
 
@@ -165,6 +177,7 @@ export function calculateMasterStock(
         und,
         tag: mergedTags.join(', '),
         serie: mergedSeries.join(', '),
+        ubicacion: mergedUbicaciones.join(', '),
         totalIngresado: mergedIngresado,
         totalSalidas,
         stockActual,
@@ -189,6 +202,7 @@ export function calculateMasterStock(
           und: coded.und,
           tag: coded.tags.join(', '),
           serie: coded.series.join(', '),
+          ubicacion: coded.ubicaciones.join(', '),
           totalIngresado: coded.totalIngresado,
           totalSalidas: assignedSalidas,
           stockActual,
@@ -217,6 +231,7 @@ export function calculateMasterStock(
         und: bucket.uncoded.und,
         tag: bucket.uncoded.tags.join(', '),
         serie: bucket.uncoded.series.join(', '),
+        ubicacion: bucket.uncoded.ubicaciones.join(', '),
         totalIngresado: bucket.uncoded.totalIngresado,
         totalSalidas,
         stockActual,

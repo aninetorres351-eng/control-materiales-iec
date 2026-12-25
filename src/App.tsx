@@ -95,6 +95,7 @@ import {
 import {
   combinePeruDateWithCurrentTime,
   compareByCodigoNatural,
+  compareByFechaSalidaDesc,
   exportSalidasToXlsx,
   exportWorkbookToXlsx,
   findMasterItemByCode,
@@ -160,7 +161,8 @@ export function App() {
   const [filterMasterSearch, setFilterMasterSearch] = useState<string>('');
   const [filterMasterEstado, setFilterMasterEstado] = useState<StockFilter>('TODOS');
 
-  // Natural CODIGO Sort Direction (ascending by default on all tables)
+  // Sorting: SALIDAS defaults to newest first (fecha_desc); INGRESOS & MASTER default to CODIGO asc
+  const [salidasSortBy, setSalidasSortBy] = useState<'fecha_desc' | 'codigo'>('fecha_desc');
   const [salidasCodigoSort, setSalidasCodigoSort] = useState<CodigoSortDirection>('asc');
   const [ingresosCodigoSort, setIngresosCodigoSort] = useState<CodigoSortDirection>('asc');
   const [masterCodigoSort, setMasterCodigoSort] = useState<CodigoSortDirection>('asc');
@@ -394,12 +396,12 @@ export function App() {
       return (err.message ?? '').toLowerCase().includes('proyecto');
     };
 
-    const isTagSerieColumnMissing = (
+    const isIngresoMetaColumnMissing = (
       err: { code?: string; message?: string } | null | undefined
     ) => {
       if (!err || !isSchemaMissingError(err)) return false;
       const msg = (err.message ?? '').toLowerCase();
-      return msg.includes('tag') || msg.includes('serie');
+      return msg.includes('tag') || msg.includes('serie') || msg.includes('ubicacion');
     };
 
     const [matInitial, ingInitial, auditInitial] = await Promise.all([
@@ -414,7 +416,7 @@ export function App() {
       supabase
         .from('ingresos_almacen')
         .select(
-          'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+          'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
         )
         .eq('proyecto', activeProject)
         .order('id', { ascending: false }),
@@ -465,8 +467,8 @@ export function App() {
       if (isProyectoColumnMissing(ingInitial.error)) {
         projectSchemaMissingDetected = true;
       } else {
-        const missingTagSerie = isTagSerieColumnMissing(ingInitial.error);
-        if (missingTagSerie) {
+        const missingMeta = isIngresoMetaColumnMissing(ingInitial.error);
+        if (missingMeta) {
           projectSchemaMissingDetected = true;
           ingRes = (await supabase
             .from('ingresos_almacen')
@@ -480,7 +482,7 @@ export function App() {
           ingRes = (await supabase
             .from('ingresos_almacen')
             .select(
-              'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, created_at'
+              'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, created_at'
             )
             .eq('proyecto', activeProject)
             .order('id', { ascending: false })) as typeof ingInitial;
@@ -490,7 +492,7 @@ export function App() {
           if (isProyectoColumnMissing(ingRes.error)) {
             projectSchemaMissingDetected = true;
           } else {
-            if (isTagSerieColumnMissing(ingRes.error)) {
+            if (isIngresoMetaColumnMissing(ingRes.error)) {
               projectSchemaMissingDetected = true;
             } else {
               schemaMissingDetected = true;
@@ -563,6 +565,7 @@ export function App() {
         cant: Number(item.cant) || 0,
         tag: item.tag ?? '',
         serie: item.serie ?? '',
+        ubicacion: item.ubicacion ?? '',
         fecha_ingreso: item.fecha_ingreso ?? '',
         documento_guia: item.documento_guia ?? '',
         usuario_registro: item.usuario_registro ?? '',
@@ -775,11 +778,14 @@ export function App() {
         return true;
       })
       .sort((a, b) => {
-        const codeA = stockByDesc.get(normalizeMaterialText(a.descripcion))?.codigo ?? '';
-        const codeB = stockByDesc.get(normalizeMaterialText(b.descripcion))?.codigo ?? '';
-        const cmp = compareByCodigoNatural(codeA, codeB, salidasCodigoSort);
-        if (cmp !== 0) return cmp;
-        return a.id - b.id;
+        if (salidasSortBy === 'codigo') {
+          const codeA = stockByDesc.get(normalizeMaterialText(a.descripcion))?.codigo ?? '';
+          const codeB = stockByDesc.get(normalizeMaterialText(b.descripcion))?.codigo ?? '';
+          const cmp = compareByCodigoNatural(codeA, codeB, salidasCodigoSort);
+          if (cmp !== 0) return cmp;
+          return compareByFechaSalidaDesc(a, b);
+        }
+        return compareByFechaSalidaDesc(a, b);
       });
   }, [
     materials,
@@ -789,6 +795,7 @@ export function App() {
     filterDescripcion,
     filterDni,
     filterEstado,
+    salidasSortBy,
     salidasCodigoSort,
   ]);
 
@@ -823,6 +830,7 @@ export function App() {
           (row) =>
             matchesCodigoQuery(row.codigo, q) ||
             row.descripcion.toLowerCase().includes(q) ||
+            (row.ubicacion ?? '').toLowerCase().includes(q) ||
             row.documento_guia.toLowerCase().includes(q) ||
             (showTagSerie &&
               ((row.tag ?? '').toLowerCase().includes(q) ||
@@ -858,6 +866,7 @@ export function App() {
           q &&
           !matchesCodigoQuery(item.codigo, q) &&
           !item.descripcion.toLowerCase().includes(q) &&
+          !(item.ubicacion ?? '').toLowerCase().includes(q) &&
           !(
             showTagSerie &&
             ((item.tag ?? '').toLowerCase().includes(q) ||
@@ -1600,13 +1609,14 @@ export function App() {
             serie: (input.serie ?? '').trim(),
           }
         : {}),
+      ubicacion: (input.ubicacion ?? '').trim(),
       usuario_registro: userDisplay,
       tipo_movimiento: tipoMov,
     };
 
     const fullSelect = showTagSerie
-      ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
-      : 'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at';
+      ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+      : 'id, proyecto, codigo, descripcion, und, cant, ubicacion, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at';
 
     let insertRes = await supabase
       .from('ingresos_almacen')
@@ -1618,12 +1628,21 @@ export function App() {
       const errMsg = (insertRes.error.message ?? '').toLowerCase();
       if (errMsg.includes('proyecto')) {
         setMissingProjectSchema(true);
-      } else if (errMsg.includes('tag') || errMsg.includes('serie')) {
+      } else if (
+        errMsg.includes('tag') ||
+        errMsg.includes('serie') ||
+        errMsg.includes('ubicacion')
+      ) {
         setMissingProjectSchema(true);
-        const { tag: _tag, serie: _serie, ...withoutTagSerie } = resolvedWithTrace;
+        const {
+          tag: _tag,
+          serie: _serie,
+          ubicacion: _ubicacion,
+          ...withoutMeta
+        } = resolvedWithTrace;
         insertRes = (await supabase
           .from('ingresos_almacen')
-          .insert(withoutTagSerie)
+          .insert(withoutMeta)
           .select(
             'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
           )
@@ -1632,7 +1651,7 @@ export function App() {
         if (insertRes.error && isSchemaMissingError(insertRes.error)) {
           setMissingAuditSchema(true);
           const { usuario_registro: _u, tipo_movimiento: _t, ...fallbackInput } =
-            withoutTagSerie;
+            withoutMeta;
           insertRes = (await supabase
             .from('ingresos_almacen')
             .insert(fallbackInput)
@@ -1650,8 +1669,8 @@ export function App() {
           .insert(fallbackInput)
           .select(
             showTagSerie
-              ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, fecha_ingreso, documento_guia, created_at'
-              : 'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, created_at'
+              ? 'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, created_at'
+              : 'id, proyecto, codigo, descripcion, und, cant, ubicacion, fecha_ingreso, documento_guia, created_at'
           )
           .single()) as typeof insertRes;
       }
@@ -1671,6 +1690,7 @@ export function App() {
       cant: Number(saved.cant) || 0,
       tag: saved.tag ?? (showTagSerie ? (input.tag ?? '').trim() : ''),
       serie: saved.serie ?? (showTagSerie ? (input.serie ?? '').trim() : ''),
+      ubicacion: saved.ubicacion ?? (input.ubicacion ?? '').trim(),
       fecha_ingreso: saved.fecha_ingreso ?? '',
       documento_guia: saved.documento_guia ?? '',
       usuario_registro: saved.usuario_registro || userDisplay,
@@ -1681,6 +1701,7 @@ export function App() {
     const extraMeta = [
       normalizedSaved.tag ? `Tag: ${normalizedSaved.tag}` : '',
       normalizedSaved.serie ? `Serie: ${normalizedSaved.serie}` : '',
+      normalizedSaved.ubicacion ? `Ubicación: ${normalizedSaved.ubicacion}` : '',
       normalizedSaved.documento_guia ? `Guía: ${normalizedSaved.documento_guia}` : '',
     ]
       .filter(Boolean)
@@ -1700,19 +1721,27 @@ export function App() {
 
   const handleUpdateIngresoMeta = async (
     row: IngresoAlmacen,
-    updates: { tag?: string; serie?: string }
+    updates: { tag?: string; serie?: string; ubicacion?: string }
   ): Promise<void> => {
     const supabase = getSupabaseClient();
-    if (!supabase || !currentUser || !showTagSerie) return;
+    if (!supabase || !currentUser) return;
 
-    const cleanUpdates: { tag?: string; serie?: string } = {};
-    if (updates.tag !== undefined) cleanUpdates.tag = updates.tag.trim();
-    if (updates.serie !== undefined) cleanUpdates.serie = updates.serie.trim();
+    const cleanUpdates: { tag?: string; serie?: string; ubicacion?: string } = {};
+    if (showTagSerie && updates.tag !== undefined) {
+      cleanUpdates.tag = updates.tag.trim();
+    }
+    if (showTagSerie && updates.serie !== undefined) {
+      cleanUpdates.serie = updates.serie.trim();
+    }
+    if (updates.ubicacion !== undefined) {
+      cleanUpdates.ubicacion = updates.ubicacion.trim();
+    }
     if (Object.keys(cleanUpdates).length === 0) return;
 
     const userDisplay = resolveUserDisplayName(currentUser);
     const prevTag = row.tag ?? '';
     const prevSerie = row.serie ?? '';
+    const prevUbicacion = row.ubicacion ?? '';
 
     setActionError(null);
     setIngresos((prev) =>
@@ -1731,15 +1760,22 @@ export function App() {
 
     if (updateRes.error && isSchemaMissingError(updateRes.error)) {
       const msg = (updateRes.error.message ?? '').toLowerCase();
-      if (msg.includes('tag') || msg.includes('serie') || msg.includes('proyecto')) {
+      if (
+        msg.includes('tag') ||
+        msg.includes('serie') ||
+        msg.includes('ubicacion') ||
+        msg.includes('proyecto')
+      ) {
         setMissingProjectSchema(true);
         setIngresos((prev) =>
           prev.map((item) =>
-            item.id === row.id ? { ...item, tag: prevTag, serie: prevSerie } : item
+            item.id === row.id
+              ? { ...item, tag: prevTag, serie: prevSerie, ubicacion: prevUbicacion }
+              : item
           )
         );
         setActionError(
-          'Faltan las columnas tag y serie en Supabase. Copia y ejecuta el SQL de migración en Configurar Supabase.'
+          'Faltan columnas de migración en Supabase (tag, serie o ubicacion). Copia y ejecuta el SQL de migración en Configurar Supabase.'
         );
         return;
       }
@@ -1755,10 +1791,12 @@ export function App() {
     if (updateRes.error) {
       setIngresos((prev) =>
         prev.map((item) =>
-          item.id === row.id ? { ...item, tag: prevTag, serie: prevSerie } : item
+          item.id === row.id
+            ? { ...item, tag: prevTag, serie: prevSerie, ubicacion: prevUbicacion }
+            : item
         )
       );
-      setActionError(`Error al actualizar Tag/Serie: ${updateRes.error.message}`);
+      setActionError(`Error al actualizar datos del ingreso: ${updateRes.error.message}`);
       return;
     }
 
@@ -1769,6 +1807,12 @@ export function App() {
     if (cleanUpdates.serie !== undefined && cleanUpdates.serie !== prevSerie) {
       parts.push(`Serie: "${prevSerie}" -> "${cleanUpdates.serie}"`);
     }
+    if (
+      cleanUpdates.ubicacion !== undefined &&
+      cleanUpdates.ubicacion !== prevUbicacion
+    ) {
+      parts.push(`Ubicación: "${prevUbicacion}" -> "${cleanUpdates.ubicacion}"`);
+    }
     if (parts.length > 0) {
       await logAudit([
         {
@@ -1777,6 +1821,98 @@ export function App() {
         },
       ]);
     }
+  };
+
+  const handleUpdateMasterUbicacion = async (
+    item: MasterStockItem,
+    rawNextUbicacion: string
+  ): Promise<void> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) return;
+
+    const nextUbicacion = rawNextUbicacion.trim();
+    const prevUbicacion = (item.ubicacion ?? '').trim();
+    if (nextUbicacion === prevUbicacion) return;
+
+    const itemNormCode = normalizeMaterialText(item.codigo);
+    const matchingRows = ingresos.filter((ing) => {
+      const ingNormDesc = normalizeMaterialText(ing.descripcion);
+      const ingNormCode = normalizeMaterialText(ing.codigo);
+      if (itemNormCode) {
+        return (
+          ingNormCode === itemNormCode &&
+          (ingNormDesc === item.normalizedDesc || !ingNormDesc)
+        );
+      }
+      return !ingNormCode && ingNormDesc === item.normalizedDesc;
+    });
+
+    if (matchingRows.length === 0) return;
+
+    const matchingIds = matchingRows.map((r) => r.id);
+    const prevById = new Map(matchingRows.map((r) => [r.id, r.ubicacion ?? '']));
+    const userDisplay = resolveUserDisplayName(currentUser);
+
+    setActionError(null);
+    setIngresos((prev) =>
+      prev.map((row) =>
+        matchingIds.includes(row.id) ? { ...row, ubicacion: nextUbicacion } : row
+      )
+    );
+
+    let updateRes = await supabase
+      .from('ingresos_almacen')
+      .update({
+        ubicacion: nextUbicacion,
+        usuario_registro: userDisplay,
+        tipo_movimiento: 'CAMBIO DE UBICACIÓN',
+      })
+      .eq('proyecto', activeProject)
+      .in('id', matchingIds);
+
+    if (updateRes.error && isSchemaMissingError(updateRes.error)) {
+      const msg = (updateRes.error.message ?? '').toLowerCase();
+      if (msg.includes('ubicacion') || msg.includes('proyecto')) {
+        setMissingProjectSchema(true);
+        setIngresos((prev) =>
+          prev.map((row) =>
+            prevById.has(row.id)
+              ? { ...row, ubicacion: prevById.get(row.id) ?? '' }
+              : row
+          )
+        );
+        setActionError(
+          'Falta la columna ubicacion en Supabase. Copia y ejecuta el SQL de migración (Copiar SQL de Proyectos).'
+        );
+        return;
+      }
+
+      setMissingAuditSchema(true);
+      updateRes = await supabase
+        .from('ingresos_almacen')
+        .update({ ubicacion: nextUbicacion })
+        .eq('proyecto', activeProject)
+        .in('id', matchingIds);
+    }
+
+    if (updateRes.error) {
+      setIngresos((prev) =>
+        prev.map((row) =>
+          prevById.has(row.id)
+            ? { ...row, ubicacion: prevById.get(row.id) ?? '' }
+            : row
+        )
+      );
+      setActionError(`Error al actualizar ubicación: ${updateRes.error.message}`);
+      return;
+    }
+
+    await logAudit([
+      {
+        tipo_movimiento: 'CAMBIO DE UBICACIÓN',
+        detalle: `[${item.codigo || 'S/C'}] ${item.descripcion} · Ubicación: "${prevUbicacion}" -> "${nextUbicacion}" (${matchingIds.length} ingreso(s))`,
+      },
+    ]);
   };
 
   const handleDeleteIngreso = async (id: number) => {
@@ -2400,7 +2536,7 @@ export function App() {
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="font-bold">
-                  Faltan columnas de migración en Supabase (<code className="font-mono-tabular">proyecto</code>, <code className="font-mono-tabular">tag</code>, <code className="font-mono-tabular">serie</code>) para los proyectos IEC, IEC - E&amp;I y F&amp;G - E&amp;I.
+                  Faltan columnas de migración en Supabase (<code className="font-mono-tabular">proyecto</code>, <code className="font-mono-tabular">tag</code>, <code className="font-mono-tabular">serie</code>, <code className="font-mono-tabular">ubicacion</code>) para los proyectos IEC, IEC - E&amp;I y F&amp;G - E&amp;I.
                 </p>
                 <p className="text-[11px] text-amber-900">
                   Copia el script SQL de migración y ejecútalo una sola vez en el SQL Editor de Supabase (los registros existentes se conservarán bajo <strong>IEC</strong>).
@@ -2836,9 +2972,16 @@ export function App() {
               onOpenConfig={() => setIsConfigOpen(true)}
               onClearFilters={clearSalidasFilters}
               codigoSortDir={salidasCodigoSort}
-              onToggleCodigoSort={() =>
-                setSalidasCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-              }
+              isSortingByCodigo={salidasSortBy === 'codigo'}
+              onToggleCodigoSort={() => {
+                if (salidasSortBy !== 'codigo') {
+                  setSalidasSortBy('codigo');
+                  setSalidasCodigoSort('asc');
+                } else {
+                  setSalidasCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                }
+              }}
+              onSortByFechaDesc={() => setSalidasSortBy('fecha_desc')}
             />
           </>
         )}
@@ -2856,8 +2999,8 @@ export function App() {
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
                   {showTagSerie
-                    ? 'Buscar por CODIGO, Descripción, Tag, Serie o Guía'
-                    : 'Buscar por CODIGO, Descripción o Documento / Guía'}
+                    ? 'Buscar por CODIGO, Descripción, Tag, Serie, Ubicación o Guía'
+                    : 'Buscar por CODIGO, Descripción, Ubicación o Documento / Guía'}
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2870,8 +3013,8 @@ export function App() {
                     }
                     placeholder={
                       showTagSerie
-                        ? 'Buscar código, descripción, tag, serie o guía...'
-                        : 'Buscar código, descripción o guía...'
+                        ? 'Buscar código, descripción, tag, serie, ubicación o guía...'
+                        : 'Buscar código, descripción, ubicación o guía...'
                     }
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
@@ -2938,7 +3081,7 @@ export function App() {
               selectedIds={selectedIngresoIds}
               deletingSelected={deletingSelectedIngresos}
               onAddSingle={handleAddSingleIngreso}
-              onUpdateIngresoMeta={showTagSerie ? handleUpdateIngresoMeta : undefined}
+              onUpdateIngresoMeta={handleUpdateIngresoMeta}
               onDeleteIngreso={handleDeleteIngreso}
               onToggleSelectionMode={() => {
                 setIngresosSelectionMode((prev) => !prev);
@@ -2971,8 +3114,8 @@ export function App() {
                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                 >
                   {showTagSerie
-                    ? 'Buscar material por CODIGO, Descripción, Tag o Serie'
-                    : 'Buscar material por CODIGO o Descripción'}
+                    ? 'Buscar material por CODIGO, Descripción, Tag, Serie o Ubicación'
+                    : 'Buscar material por CODIGO, Descripción o Ubicación'}
                 </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2985,8 +3128,8 @@ export function App() {
                     }
                     placeholder={
                       showTagSerie
-                        ? 'Buscar por código, descripción, tag o serie...'
-                        : 'Buscar por código o descripción...'
+                        ? 'Buscar por código, descripción, tag, serie o ubicación...'
+                        : 'Buscar por código, descripción o ubicación...'
                     }
                     className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
                   />
@@ -3122,6 +3265,7 @@ export function App() {
               onToggleSelectKey={handleToggleSelectMasterKey}
               onToggleSelectAllVisible={handleToggleSelectAllVisibleMaster}
               onOpenBarcode={setBarcodeItem}
+              onUpdateUbicacion={handleUpdateMasterUbicacion}
               onClearFilters={() => {
                 setFilterMasterSearch('');
                 setFilterMasterEstado('TODOS');

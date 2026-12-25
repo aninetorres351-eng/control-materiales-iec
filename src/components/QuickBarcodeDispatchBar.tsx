@@ -212,7 +212,8 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
       : masterItems.filter(
           (item) =>
             matchesCodigoQuery(item.codigo, q) ||
-            item.descripcion.toLowerCase().includes(q)
+            item.descripcion.toLowerCase().includes(q) ||
+            (item.ubicacion ?? '').toLowerCase().includes(q)
         );
     return list.slice(0, 14);
   }, [masterItems, codeDraft]);
@@ -1296,6 +1297,11 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                                   <span className="text-xs font-medium text-slate-900 truncate">
                                     {item.descripcion}
                                   </span>
+                                  {item.ubicacion && (
+                                    <span className="text-[10px] font-medium text-cyan-900 bg-cyan-50 border border-cyan-200 px-1.5 py-0.5 rounded shrink-0">
+                                      {item.ubicacion}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-mono-tabular">
                                   <span className="text-slate-500 uppercase">

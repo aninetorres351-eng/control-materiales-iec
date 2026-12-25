@@ -38,7 +38,7 @@ interface IngresosTableProps {
   onAddSingle: (input: NewIngresoInput) => Promise<boolean>;
   onUpdateIngresoMeta?: (
     row: IngresoAlmacen,
-    updates: { tag?: string; serie?: string }
+    updates: { tag?: string; serie?: string; ubicacion?: string }
   ) => Promise<void>;
   onDeleteIngreso: (id: number) => Promise<void>;
   onToggleSelectionMode: () => void;
@@ -76,7 +76,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
 }) => {
   const showTagSerie = projectSupportsTagSerie(activeProject);
   const colCount =
-    (isAdmin ? (selectionMode ? 10 : 9) : 8) + (showTagSerie ? 2 : 0);
+    (isAdmin ? (selectionMode ? 11 : 10) : 9) + (showTagSerie ? 2 : 0);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [codigo, setCodigo] = useState('');
@@ -85,6 +85,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   const [cantRaw, setCantRaw] = useState('');
   const [tag, setTag] = useState('');
   const [serie, setSerie] = useState('');
+  const [ubicacion, setUbicacion] = useState('');
   const [fechaIngreso, setFechaIngreso] = useState(() => {
     const now = new Date();
     return `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`;
@@ -96,11 +97,12 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
     Record<string, string>
   >({});
 
-  const getDraftKey = (id: number, field: 'tag' | 'serie') => `${id}:${field}`;
+  const getDraftKey = (id: number, field: 'tag' | 'serie' | 'ubicacion') =>
+    `${id}:${field}`;
 
   const commitMetaField = async (
     row: IngresoAlmacen,
-    field: 'tag' | 'serie'
+    field: 'tag' | 'serie' | 'ubicacion'
   ) => {
     const key = getDraftKey(row.id, field);
     const rawDraft = editingDrafts[key];
@@ -135,6 +137,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
             serie: serie.trim(),
           }
         : {}),
+      ubicacion: ubicacion.trim(),
       fecha_ingreso:
         fechaIngreso.trim() || `${formatFechaCorta(now)} ${getPeruCurrentHms(now)}`,
       documento_guia: documentoGuia.trim(),
@@ -150,6 +153,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
       setCantRaw('');
       setTag('');
       setSerie('');
+      setUbicacion('');
       setDocumentoGuia('');
       const refreshedNow = new Date();
       setFechaIngreso(
@@ -275,7 +279,19 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                   </div>
                 </>
               )}
-              <div className="w-full sm:w-72">
+              <div className="w-full sm:w-56">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Ubicación (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={ubicacion}
+                  onChange={(e) => setUbicacion(e.target.value)}
+                  placeholder="Ej. Estante A-3 / Rack 2"
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                />
+              </div>
+              <div className="w-full sm:w-64">
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Documento / Guía (opcional)
                 </label>
@@ -427,6 +443,9 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                   </>
                 )}
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                  Ubicación
+                </th>
+                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
                   Fecha y Hora Ingreso
                 </th>
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
@@ -470,8 +489,8 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                         </h3>
                         <p className="text-sm text-slate-600 mb-4">
                           {showTagSerie
-                            ? 'Sube un archivo Excel (.xlsx / .csv), pega filas (CODIGO, Descripción, Und, Cantidad, Tag, Serie) o registra un ingreso individual.'
-                            : 'Pega tus filas desde Excel (CODIGO, Descripción, Und, Cant.) o registra un ingreso individual para alimentar el stock del almacén.'}
+                            ? 'Sube un archivo Excel (.xlsx / .csv), pega filas (CODIGO, Descripción, Und, Cantidad, Tag, Serie, Ubicación) o registra un ingreso individual.'
+                            : 'Sube un archivo Excel (.xlsx / .csv), pega filas (CODIGO, Descripción, Und, Cant., Ubicación) o registra un ingreso individual para alimentar el stock.'}
                         </p>
                         <button
                           type="button"
@@ -610,6 +629,47 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           </td>
                         </>
                       )}
+                      <td className="border-r border-slate-300 px-1.5 py-1 whitespace-nowrap">
+                        {onUpdateIngresoMeta ? (
+                          <input
+                            type="text"
+                            aria-label={`Ubicación para ${row.codigo || row.descripcion}`}
+                            title="Clic para editar la ubicación en almacén"
+                            value={
+                              editingDrafts[getDraftKey(row.id, 'ubicacion')] ??
+                              row.ubicacion ??
+                              ''
+                            }
+                            placeholder="—"
+                            onChange={(e) =>
+                              setEditingDrafts((prev) => ({
+                                ...prev,
+                                [getDraftKey(row.id, 'ubicacion')]: e.target.value,
+                              }))
+                            }
+                            onBlur={() => {
+                              void commitMetaField(row, 'ubicacion');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              } else if (e.key === 'Escape') {
+                                setEditingDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[getDraftKey(row.id, 'ubicacion')];
+                                  return next;
+                                });
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-full min-w-[110px] px-1.5 py-0.5 text-[11px] text-slate-800 bg-transparent hover:bg-slate-100 focus:bg-white border border-transparent focus:border-[#1e3a5f] rounded focus:outline-none"
+                          />
+                        ) : (
+                          <span className="px-1 text-[11px] text-slate-700">
+                            {row.ubicacion || <span className="text-slate-400">—</span>}
+                          </span>
+                        )}
+                      </td>
                       <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
                         {formattedFecha || <span className="text-slate-400">—</span>}
                       </td>

@@ -119,6 +119,7 @@ export interface IngresoAlmacen {
   cant: number;
   tag?: string;
   serie?: string;
+  ubicacion?: string;
   fecha_ingreso: string;
   documento_guia: string;
   usuario_registro: string;
@@ -149,6 +150,7 @@ export interface MasterStockItem {
   und: string;
   tag?: string;
   serie?: string;
+  ubicacion?: string;
   totalIngresado: number;
   totalSalidas: number;
   stockActual: number;

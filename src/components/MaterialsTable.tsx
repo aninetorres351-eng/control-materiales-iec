@@ -47,7 +47,9 @@ interface MaterialsTableProps {
   onOpenConfig: () => void;
   onClearFilters: () => void;
   codigoSortDir?: CodigoSortDirection;
+  isSortingByCodigo?: boolean;
   onToggleCodigoSort?: () => void;
+  onSortByFechaDesc?: () => void;
 }
 
 interface MaterialRowItemProps {
@@ -453,7 +455,9 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onOpenConfig,
   onClearFilters,
   codigoSortDir = 'asc',
+  isSortingByCodigo = false,
   onToggleCodigoSort,
+  onSortByFechaDesc,
 }) => {
   const [signatureModalRow, setSignatureModalRow] = useState<MaterialIsometrico | null>(null);
 
@@ -542,17 +546,33 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                       type="button"
                       onClick={onToggleCodigoSort}
                       title={
-                        codigoSortDir === 'asc'
-                          ? 'Ordenado por Código ascendente. Clic para descendente.'
-                          : 'Ordenado por Código descendente. Clic para ascendente.'
+                        !isSortingByCodigo
+                          ? 'Clic para ordenar por Código ascendente.'
+                          : codigoSortDir === 'asc'
+                            ? 'Ordenado por Código ascendente. Clic para descendente.'
+                            : 'Ordenado por Código descendente. Clic para ascendente.'
                       }
                       aria-label="Alternar orden de columna Código"
                       className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
                     >
                       <span>{col.label}</span>
-                      {codigoSortDir === 'asc' ? (
-                        <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
-                      ) : (
+                      {isSortingByCodigo &&
+                        (codigoSortDir === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
+                        ))}
+                    </button>
+                  ) : col.label === 'Fecha/Hora Despacho' && onSortByFechaDesc ? (
+                    <button
+                      type="button"
+                      onClick={onSortByFechaDesc}
+                      title="Ordenar por fecha y hora de despacho (más reciente primero)."
+                      aria-label="Ordenar por fecha y hora de despacho descendente"
+                      className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                    >
+                      <span>{col.label}</span>
+                      {!isSortingByCodigo && (
                         <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
                       )}
                     </button>

@@ -64,8 +64,14 @@ interface IngresoColumnMap {
   cant: number;
   tag: number;
   serie: number;
+  ubicacion: number;
   fecha: number;
   doc: number;
+}
+
+function looksLikeDateCell(value: string): boolean {
+  const v = value.trim();
+  return /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(v) || /^\d{4}-\d{2}-\d{2}/.test(v);
 }
 
 function detectIngresoHeaderMap(row: string[]): IngresoColumnMap | null {
@@ -75,8 +81,17 @@ function detectIngresoHeaderMap(row: string[]): IngresoColumnMap | null {
   const hasCant = keys.some((k) => k.includes('cant') || k === 'qty');
   const hasTag = keys.some((k) => k === 'tag');
   const hasSerie = keys.some((k) => k.includes('serie') || k === 'sn');
+  const hasUbicacion = keys.some(
+    (k) =>
+      k.includes('ubic') ||
+      k === 'location' ||
+      k === 'loc' ||
+      k.includes('estante') ||
+      k.includes('rack') ||
+      k.includes('anaquel')
+  );
 
-  if (!hasDesc && !hasCode && !hasCant && !hasTag && !hasSerie) {
+  if (!hasDesc && !hasCode && !hasCant && !hasTag && !hasSerie && !hasUbicacion) {
     return null;
   }
 
@@ -89,6 +104,15 @@ function detectIngresoHeaderMap(row: string[]): IngresoColumnMap | null {
     cant: findCol((k) => k.includes('cant') || k === 'qty'),
     tag: findCol((k) => k === 'tag'),
     serie: findCol((k) => k.includes('serie') || k === 'serial' || k === 'sn'),
+    ubicacion: findCol(
+      (k) =>
+        k.includes('ubic') ||
+        k === 'location' ||
+        k === 'loc' ||
+        k.includes('estante') ||
+        k.includes('rack') ||
+        k.includes('anaquel')
+    ),
     fecha: findCol((k) => k.includes('fecha')),
     doc: findCol(
       (k) =>
@@ -194,6 +218,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       let cantRaw = '0';
       let tag = '';
       let serie = '';
+      let ubicacion = '';
       let fechaCol = '';
       let docCol = '';
 
@@ -206,28 +231,38 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           tag = getCell(cols, firstHeaderMap.tag);
           serie = getCell(cols, firstHeaderMap.serie);
         }
+        ubicacion = getCell(cols, firstHeaderMap.ubicacion);
         fechaCol = getCell(cols, firstHeaderMap.fecha);
         docCol = getCell(cols, firstHeaderMap.doc);
       } else if (showTagSerie) {
-        [
-          codigo = '',
-          descripcion = '',
-          und = '',
-          cantRaw = '0',
-          tag = '',
-          serie = '',
-          fechaCol = '',
-          docCol = '',
-        ] = cols;
+        const col6 = (cols[6] ?? '').trim();
+        const col7 = (cols[7] ?? '').trim();
+        const col8 = (cols[8] ?? '').trim();
+        [codigo = '', descripcion = '', und = '', cantRaw = '0', tag = '', serie = ''] =
+          cols;
+        if (col6 && looksLikeDateCell(col6)) {
+          ubicacion = '';
+          fechaCol = col6;
+          docCol = col7;
+        } else {
+          ubicacion = col6;
+          fechaCol = col7;
+          docCol = col8;
+        }
       } else {
-        [
-          codigo = '',
-          descripcion = '',
-          und = '',
-          cantRaw = '0',
-          fechaCol = '',
-          docCol = '',
-        ] = cols;
+        const col4 = (cols[4] ?? '').trim();
+        const col5 = (cols[5] ?? '').trim();
+        const col6 = (cols[6] ?? '').trim();
+        [codigo = '', descripcion = '', und = '', cantRaw = '0'] = cols;
+        if (col4 && looksLikeDateCell(col4)) {
+          ubicacion = '';
+          fechaCol = col4;
+          docCol = col5;
+        } else {
+          ubicacion = col4;
+          fechaCol = col5;
+          docCol = col6;
+        }
       }
 
       if (!descripcion && !codigo) continue;
@@ -244,6 +279,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
               serie: serie.trim(),
             }
           : {}),
+        ubicacion: ubicacion.trim(),
         fecha_ingreso: fechaCol.trim() || defaultFecha.trim(),
         documento_guia: docCol.trim() || defaultDocumento.trim(),
         usuario_registro: resolveUserDisplayName(currentUser),
@@ -297,10 +333,11 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           'Cantidad',
           'Tag',
           'Serie',
+          'Ubicación',
           'Fecha de Ingreso',
           'Documento / Guía',
         ],
-        colWidths: [16, 44, 10, 12, 18, 20, 18, 22],
+        colWidths: [16, 44, 10, 12, 18, 20, 22, 18, 22],
         filename: `Plantilla_Ingresos_${projectMeta.fileSlug}.xlsx`,
       });
     } else {
@@ -311,10 +348,11 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           'Descripción',
           'Und',
           'Cantidad',
+          'Ubicación',
           'Fecha de Ingreso',
           'Documento / Guía',
         ],
-        colWidths: [16, 44, 10, 12, 18, 22],
+        colWidths: [16, 44, 10, 12, 22, 18, 22],
         filename: `Plantilla_Ingresos_${projectMeta.fileSlug}.xlsx`,
       });
     }
@@ -406,7 +444,12 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       let { error } = await supabase.from('ingresos_almacen').insert(payloadChunk);
       if (error && !stripTraceCols && isSchemaMissingError(error)) {
         const msg = (error.message ?? '').toLowerCase();
-        if (!msg.includes('proyecto') && !msg.includes('tag') && !msg.includes('serie')) {
+        if (
+          !msg.includes('proyecto') &&
+          !msg.includes('tag') &&
+          !msg.includes('serie') &&
+          !msg.includes('ubicacion')
+        ) {
           stripTraceCols = true;
           const fallbackChunk = chunk.map(
             ({ usuario_registro: _u, tipo_movimiento: _t, ...rest }) => rest
@@ -433,7 +476,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
           row.cant
         )} ${row.und}${row.tag ? ` · Tag: ${row.tag}` : ''}${
           row.serie ? ` · Serie: ${row.serie}` : ''
-        }${row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''}`,
+        }${row.ubicacion ? ` · Ubicación: ${row.ubicacion}` : ''}${
+          row.documento_guia ? ` · Guía: ${row.documento_guia}` : ''
+        }`,
       }));
       await recordAuditEvents(supabase, currentUser, activeProject, auditEntries);
     }
@@ -547,8 +592,8 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
             </p>
             <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded font-mono-tabular text-[11px] text-slate-800 overflow-x-auto whitespace-nowrap">
               {showTagSerie
-                ? 'CODIGO (opcional) | Descripción | Und | Cantidad | Tag | Serie | [Fecha de Ingreso] | [Documento / Guía]'
-                : 'CODIGO (opcional) | Descripción | Und | Cant. | [Fecha de Ingreso] | [Documento / Guía]'}
+                ? 'CODIGO (opcional) | Descripción | Und | Cantidad | Tag | Serie | [Ubicación] | [Fecha de Ingreso] | [Documento / Guía]'
+                : 'CODIGO (opcional) | Descripción | Und | Cant. | [Ubicación] | [Fecha de Ingreso] | [Documento / Guía]'}
             </div>
           </div>
 
@@ -600,8 +645,8 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
             }}
             placeholder={
               showTagSerie
-                ? `\tTRANSMISOR DE PRESION\tUND\t2\tPT-101\tSN-001\n${sampleCode2}\tDETECTOR DE GAS\tUND\t4\tGD-201\tSN-002`
-                : `\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\n${sampleCode2}\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45`
+                ? `\tTRANSMISOR DE PRESION\tUND\t2\tPT-101\tSN-001\tEstante A-1\n${sampleCode2}\tDETECTOR DE GAS\tUND\t4\tGD-201\tSN-002\tRack B-3`
+                : `\tTUBERIA ACERO CARBONO ASTM A106 GR.B SCH 80\tM\t120\tPatio Norte\n${sampleCode2}\tCODO 90° LR BW ASTM A234 WPB SCH 80\tUND\t45\tEstante A-2`
             }
             className="w-full p-3 text-xs font-mono-tabular border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
           />
@@ -683,6 +728,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                         </>
                       )}
                       <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
+                        Ubicación
+                      </th>
+                      <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
                         Fecha de Ingreso
                       </th>
                       <th className="px-2.5 py-1.5 text-left">Documento / Guía</th>
@@ -721,6 +769,9 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                             </td>
                           </>
                         )}
+                        <td className="px-2.5 py-1 border-r border-slate-200">
+                          {row.ubicacion || '—'}
+                        </td>
                         <td className="px-2.5 py-1 border-r border-slate-200 font-mono-tabular">
                           {row.fecha_ingreso || '—'}
                         </td>

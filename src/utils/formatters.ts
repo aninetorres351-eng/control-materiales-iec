@@ -254,6 +254,50 @@ export function compareByCodigoNatural(
   return direction === 'asc' ? cmp : -cmp;
 }
 
+function getSalidaSortTimestamp(row: {
+  fecha_retiro?: string;
+  created_at?: string;
+}): number {
+  const parsed = parseDispatchDateTime(row.fecha_retiro ?? '');
+  if (parsed.ymd) {
+    const hms = parsed.hms || '00:00:00';
+    let tz = parsed.tz || '-05:00';
+    if (/^[+-]\d{4}$/.test(tz)) {
+      tz = `${tz.slice(0, 3)}:${tz.slice(3)}`;
+    }
+    const ms = Date.parse(`${parsed.ymd}T${hms}${tz}`);
+    if (Number.isFinite(ms)) return ms;
+  }
+  if (row.created_at) {
+    const ms = Date.parse(row.created_at);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
+/**
+ * Descending chronological comparator for SALIDAS rows so the newest withdrawal
+ * always appears at the top. Uses fecha_retiro first, then created_at, then id DESC.
+ */
+export function compareByFechaSalidaDesc(
+  a: { fecha_retiro?: string; created_at?: string; id: number },
+  b: { fecha_retiro?: string; created_at?: string; id: number }
+): number {
+  const tsA = getSalidaSortTimestamp(a);
+  const tsB = getSalidaSortTimestamp(b);
+  if (tsA !== tsB) return tsB - tsA;
+  const createdA = a.created_at ? Date.parse(a.created_at) : 0;
+  const createdB = b.created_at ? Date.parse(b.created_at) : 0;
+  if (
+    Number.isFinite(createdA) &&
+    Number.isFinite(createdB) &&
+    createdA !== createdB
+  ) {
+    return createdB - createdA;
+  }
+  return (b.id || 0) - (a.id || 0);
+}
+
 export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
   ingresos: IngresoAlmacen[];
@@ -284,6 +328,7 @@ export function exportWorkbookToXlsx(params: {
         'TOTAL INGRESADO',
         'Tag',
         'Serie',
+        'Ubicación',
         'TOTAL SALIDAS',
         'STOCK ACTUAL',
         'ESTADO DE STOCK',
@@ -293,6 +338,7 @@ export function exportWorkbookToXlsx(params: {
         'Descripción',
         'Und',
         'TOTAL INGRESADO',
+        'Ubicación',
         'TOTAL SALIDAS',
         'STOCK ACTUAL',
         'ESTADO DE STOCK',
@@ -314,6 +360,7 @@ export function exportWorkbookToXlsx(params: {
             item.totalIngresado,
             item.tag ?? '',
             item.serie ?? '',
+            item.ubicacion ?? '',
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
@@ -323,6 +370,7 @@ export function exportWorkbookToXlsx(params: {
             item.descripcion,
             item.und,
             item.totalIngresado,
+            item.ubicacion ?? '',
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
@@ -338,6 +386,7 @@ export function exportWorkbookToXlsx(params: {
         { wch: 18 },
         { wch: 18 },
         { wch: 20 },
+        { wch: 22 },
         { wch: 16 },
         { wch: 16 },
         { wch: 16 },
@@ -347,6 +396,7 @@ export function exportWorkbookToXlsx(params: {
         { wch: 52 },
         { wch: 10 },
         { wch: 18 },
+        { wch: 22 },
         { wch: 16 },
         { wch: 16 },
         { wch: 16 },
@@ -362,6 +412,7 @@ export function exportWorkbookToXlsx(params: {
         'Cant.',
         'Tag',
         'Serie',
+        'Ubicación',
         'Fecha de Ingreso',
         'Hora de Ingreso',
         'Documento / Guía',
@@ -373,6 +424,7 @@ export function exportWorkbookToXlsx(params: {
         'Descripción',
         'Und',
         'Cant.',
+        'Ubicación',
         'Fecha de Ingreso',
         'Hora de Ingreso',
         'Documento / Guía',
@@ -397,6 +449,7 @@ export function exportWorkbookToXlsx(params: {
             row.cant,
             row.tag ?? '',
             row.serie ?? '',
+            row.ubicacion ?? '',
             parsedIng.ddmmyyyy || row.fecha_ingreso,
             parsedIng.hms,
             row.documento_guia,
@@ -408,6 +461,7 @@ export function exportWorkbookToXlsx(params: {
             row.descripcion,
             row.und,
             row.cant,
+            row.ubicacion ?? '',
             parsedIng.ddmmyyyy || row.fecha_ingreso,
             parsedIng.hms,
             row.documento_guia,
@@ -425,6 +479,7 @@ export function exportWorkbookToXlsx(params: {
         { wch: 12 },
         { wch: 18 },
         { wch: 20 },
+        { wch: 22 },
         { wch: 16 },
         { wch: 14 },
         { wch: 22 },
@@ -436,6 +491,7 @@ export function exportWorkbookToXlsx(params: {
         { wch: 48 },
         { wch: 10 },
         { wch: 12 },
+        { wch: 22 },
         { wch: 16 },
         { wch: 14 },
         { wch: 22 },
@@ -469,15 +525,7 @@ export function exportWorkbookToXlsx(params: {
     'Tipo de Movimiento',
     'Usuario Responsable',
   ];
-  const sortedSalidas = [...salidas].sort((a, b) => {
-    const codeA =
-      codeByDesc.get(a.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
-    const codeB =
-      codeByDesc.get(b.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
-    const cmp = compareByCodigoNatural(codeA, codeB, 'asc');
-    if (cmp !== 0) return cmp;
-    return a.id - b.id;
-  });
+  const sortedSalidas = [...salidas].sort(compareByFechaSalidaDesc);
 
   const salidasData = [
     salidasHeaders,
@@ -613,15 +661,7 @@ export function exportSalidasToXlsx(params: {
     'Usuario Responsable',
   ];
 
-  const sortedSalidas = [...salidas].sort((a, b) => {
-    const codeA =
-      codeByDesc.get(a.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
-    const codeB =
-      codeByDesc.get(b.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
-    const cmp = compareByCodigoNatural(codeA, codeB, 'asc');
-    if (cmp !== 0) return cmp;
-    return a.id - b.id;
-  });
+  const sortedSalidas = [...salidas].sort(compareByFechaSalidaDesc);
 
   const rowsData = sortedSalidas.map((row) => {
     const parsedDt = parseDispatchDateTime(row.fecha_retiro);
