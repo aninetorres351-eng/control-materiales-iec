@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   FileSpreadsheet,
   FilterX,
   Loader2,
@@ -20,6 +22,7 @@ import {
   normalizeScannerSearch,
   parseDispatchDateTime,
   parseNumericInput,
+  type CodigoSortDirection,
 } from '../utils/formatters';
 import { ClearMenuButton } from './ClearMenuButton';
 
@@ -45,6 +48,8 @@ interface IngresosTableProps {
   onClearAll: () => void;
   onOpenImport: () => void;
   onClearFilters: () => void;
+  codigoSortDir?: CodigoSortDirection;
+  onToggleCodigoSort?: () => void;
 }
 
 export const IngresosTable: React.FC<IngresosTableProps> = ({
@@ -66,6 +71,8 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   onClearAll,
   onOpenImport,
   onClearFilters,
+  codigoSortDir = 'asc',
+  onToggleCodigoSort,
 }) => {
   const showTagSerie = projectSupportsTagSerie(activeProject);
   const colCount =
@@ -377,7 +384,28 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                   </th>
                 )}
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
-                  CODIGO
+                  {onToggleCodigoSort ? (
+                    <button
+                      type="button"
+                      onClick={onToggleCodigoSort}
+                      title={
+                        codigoSortDir === 'asc'
+                          ? 'Ordenado por CODIGO ascendente. Clic para descendente.'
+                          : 'Ordenado por CODIGO descendente. Clic para ascendente.'
+                      }
+                      aria-label="Alternar orden de columna CODIGO"
+                      className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                    >
+                      <span>CODIGO</span>
+                      {codigoSortDir === 'asc' ? (
+                        <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
+                      ) : (
+                        <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
+                      )}
+                    </button>
+                  ) : (
+                    'CODIGO'
+                  )}
                 </th>
                 <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Descripción

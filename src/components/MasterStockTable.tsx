@@ -1,7 +1,7 @@
 import React from 'react';
-import { FilterX, Package, ScanBarcode } from 'lucide-react';
+import { ArrowDown, ArrowUp, FilterX, Package, ScanBarcode } from 'lucide-react';
 import type { MasterStockItem } from '../types/database';
-import { formatQuantity } from '../utils/formatters';
+import { formatQuantity, type CodigoSortDirection } from '../utils/formatters';
 
 interface MasterStockTableProps {
   items: MasterStockItem[];
@@ -13,6 +13,8 @@ interface MasterStockTableProps {
   onToggleSelectAllVisible: () => void;
   onOpenBarcode: (item: MasterStockItem) => void;
   onClearFilters: () => void;
+  codigoSortDir?: CodigoSortDirection;
+  onToggleCodigoSort?: () => void;
 }
 
 export const MasterStockTable: React.FC<MasterStockTableProps> = ({
@@ -25,6 +27,8 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
   onToggleSelectAllVisible,
   onOpenBarcode,
   onClearFilters,
+  codigoSortDir = 'asc',
+  onToggleCodigoSort,
 }) => {
   const columnCount = showTagSerie ? 11 : 9;
   const allVisibleSelected =
@@ -46,7 +50,28 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                 />
               </th>
               <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
-                CODIGO
+                {onToggleCodigoSort ? (
+                  <button
+                    type="button"
+                    onClick={onToggleCodigoSort}
+                    title={
+                      codigoSortDir === 'asc'
+                        ? 'Ordenado por CODIGO ascendente. Clic para descendente.'
+                        : 'Ordenado por CODIGO descendente. Clic para ascendente.'
+                    }
+                    aria-label="Alternar orden de columna CODIGO"
+                    className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                  >
+                    <span>CODIGO</span>
+                    {codigoSortDir === 'asc' ? (
+                      <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
+                    )}
+                  </button>
+                ) : (
+                  'CODIGO'
+                )}
               </th>
               <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                 Descripción

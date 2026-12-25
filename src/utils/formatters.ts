@@ -234,6 +234,26 @@ export function findMasterItemByCode(
   );
 }
 
+export type CodigoSortDirection = 'asc' | 'desc';
+
+/**
+ * Natural alphanumeric comparator for material codes (MAT00001, IECEI00001, FGEI00001, etc.).
+ * Empty codes are always pushed to the bottom so coded rows stay correlatively ordered.
+ */
+export function compareByCodigoNatural(
+  aCodigo: string,
+  bCodigo: string,
+  direction: CodigoSortDirection = 'asc'
+): number {
+  const a = (aCodigo ?? '').trim();
+  const b = (bCodigo ?? '').trim();
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const cmp = a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  return direction === 'asc' ? cmp : -cmp;
+}
+
 export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
   ingresos: IngresoAlmacen[];
@@ -277,9 +297,15 @@ export function exportWorkbookToXlsx(params: {
         'STOCK ACTUAL',
         'ESTADO DE STOCK',
       ];
+  const sortedMasterItems = [...masterItems].sort((a, b) => {
+    const cmp = compareByCodigoNatural(a.codigo, b.codigo, 'asc');
+    if (cmp !== 0) return cmp;
+    return a.descripcion.localeCompare(b.descripcion);
+  });
+
   const masterData = [
     masterHeaders,
-    ...masterItems.map((item) =>
+    ...sortedMasterItems.map((item) =>
       showTagSerie
         ? [
             item.codigo,
@@ -353,9 +379,15 @@ export function exportWorkbookToXlsx(params: {
         'Tipo de Movimiento',
         'Usuario Responsable',
       ];
+  const sortedIngresos = [...ingresos].sort((a, b) => {
+    const cmp = compareByCodigoNatural(a.codigo, b.codigo, 'asc');
+    if (cmp !== 0) return cmp;
+    return a.id - b.id;
+  });
+
   const ingresosData = [
     ingresosHeaders,
-    ...ingresos.map((row) => {
+    ...sortedIngresos.map((row) => {
       const parsedIng = parseDispatchDateTime(row.fecha_ingreso);
       return showTagSerie
         ? [
@@ -437,9 +469,19 @@ export function exportWorkbookToXlsx(params: {
     'Tipo de Movimiento',
     'Usuario Responsable',
   ];
+  const sortedSalidas = [...salidas].sort((a, b) => {
+    const codeA =
+      codeByDesc.get(a.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
+    const codeB =
+      codeByDesc.get(b.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
+    const cmp = compareByCodigoNatural(codeA, codeB, 'asc');
+    if (cmp !== 0) return cmp;
+    return a.id - b.id;
+  });
+
   const salidasData = [
     salidasHeaders,
-    ...salidas.map((row) => {
+    ...sortedSalidas.map((row) => {
       const parsedDt = parseDispatchDateTime(row.fecha_retiro);
       return [
         row.hoja,
@@ -571,7 +613,17 @@ export function exportSalidasToXlsx(params: {
     'Usuario Responsable',
   ];
 
-  const rowsData = salidas.map((row) => {
+  const sortedSalidas = [...salidas].sort((a, b) => {
+    const codeA =
+      codeByDesc.get(a.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
+    const codeB =
+      codeByDesc.get(b.descripcion.trim().replace(/\s+/g, ' ').toUpperCase()) ?? '';
+    const cmp = compareByCodigoNatural(codeA, codeB, 'asc');
+    if (cmp !== 0) return cmp;
+    return a.id - b.id;
+  });
+
+  const rowsData = sortedSalidas.map((row) => {
     const parsedDt = parseDispatchDateTime(row.fecha_retiro);
     const normalizedDesc = row.descripcion.trim().replace(/\s+/g, ' ').toUpperCase();
     return [

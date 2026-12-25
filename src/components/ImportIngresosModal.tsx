@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Download,
   FileSpreadsheet,
   Loader2,
@@ -33,10 +35,12 @@ import {
   parseSpreadsheetFile,
 } from '../utils/excelParser';
 import {
+  compareByCodigoNatural,
   formatFechaCorta,
   formatQuantity,
   getPeruCurrentHms,
   parseNumericInput,
+  type CodigoSortDirection,
 } from '../utils/formatters';
 
 interface ImportIngresosModalProps {
@@ -124,6 +128,7 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
     maxSequence: number;
   } | null>(null);
   const [loadingContext, setLoadingContext] = useState(false);
+  const [previewSortDir, setPreviewSortDir] = useState<CodigoSortDirection>('asc');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -269,11 +274,15 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
       activeCodeContext,
       activeProject
     );
-    return resolved.map((row, idx) => ({
-      row,
-      autoAssigned: rawParsedIngresos[idx].codigo.trim().length === 0,
-    }));
-  }, [rawParsedIngresos, activeCodeContext, activeProject]);
+    return resolved
+      .map((row, idx) => ({
+        row,
+        autoAssigned: rawParsedIngresos[idx].codigo.trim().length === 0,
+      }))
+      .sort((a, b) =>
+        compareByCodigoNatural(a.row.codigo, b.row.codigo, previewSortDir)
+      );
+  }, [rawParsedIngresos, activeCodeContext, activeProject, previewSortDir]);
 
   if (!isOpen) return null;
 
@@ -636,7 +645,23 @@ export const ImportIngresosModal: React.FC<ImportIngresosModalProps> = ({
                   <thead className="bg-[#1e3a5f] text-white sticky top-0">
                     <tr>
                       <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
-                        CODIGO (Vista previa)
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewSortDir((prev) =>
+                              prev === 'asc' ? 'desc' : 'asc'
+                            )
+                          }
+                          title="Alternar orden por CODIGO"
+                          className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                        >
+                          <span>CODIGO (Vista previa)</span>
+                          {previewSortDir === 'asc' ? (
+                            <ArrowUp className="w-3 h-3 text-cyan-300" />
+                          ) : (
+                            <ArrowDown className="w-3 h-3 text-cyan-300" />
+                          )}
+                        </button>
                       </th>
                       <th className="px-2.5 py-1.5 border-r border-[#2d4f7c] text-left">
                         Descripción

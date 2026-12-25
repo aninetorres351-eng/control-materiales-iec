@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   FileDown,
   FileText,
@@ -17,7 +19,11 @@ import {
   type ProjectCode,
 } from '../types/database';
 import { isSchemaMissingError, resolveUserDisplayName } from '../utils/auditLogger';
-import { formatQuantity } from '../utils/formatters';
+import {
+  compareByCodigoNatural,
+  formatQuantity,
+  type CodigoSortDirection,
+} from '../utils/formatters';
 import {
   formatKardexFecha,
   generateKardexPdf,
@@ -121,6 +127,7 @@ export const KardexPersonalModal: React.FC<KardexPersonalModalProps> = ({
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(initialProject);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [codigoSortDir, setCodigoSortDir] = useState<CodigoSortDirection>('asc');
 
   // Close autocomplete dropdown on outside click
   useEffect(() => {
@@ -377,14 +384,23 @@ export const KardexPersonalModal: React.FC<KardexPersonalModalProps> = ({
 
   const filteredMovements = useMemo<StoredKardexMovement[]>(() => {
     if (!activeWorker) return [];
-    return allMovements.filter((row) => {
-      if (row.dni !== activeWorker.dni) return false;
-      if (projectFilter !== 'TODOS' && row.proyecto !== projectFilter) return false;
-      if (dateFrom && (!row.ymd || row.ymd < dateFrom)) return false;
-      if (dateTo && (!row.ymd || row.ymd > dateTo)) return false;
-      return true;
-    });
-  }, [activeWorker, allMovements, projectFilter, dateFrom, dateTo]);
+    return allMovements
+      .filter((row) => {
+        if (row.dni !== activeWorker.dni) return false;
+        if (projectFilter !== 'TODOS' && row.proyecto !== projectFilter) return false;
+        if (dateFrom && (!row.ymd || row.ymd < dateFrom)) return false;
+        if (dateTo && (!row.ymd || row.ymd > dateTo)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const cmp = compareByCodigoNatural(a.codigo, b.codigo, codigoSortDir);
+        if (cmp !== 0) return cmp;
+        const keyA = a.ymd || '9999-99-99';
+        const keyB = b.ymd || '9999-99-99';
+        if (keyA !== keyB) return keyA.localeCompare(keyB);
+        return a.id - b.id;
+      });
+  }, [activeWorker, allMovements, projectFilter, dateFrom, dateTo, codigoSortDir]);
 
   const summary = useMemo(() => {
     const totalQty =
@@ -767,7 +783,28 @@ export const KardexPersonalModal: React.FC<KardexPersonalModalProps> = ({
                           N° Hoja
                         </th>
                         <th className="px-2.5 py-2 text-left border-r border-[#1e4368] whitespace-nowrap">
-                          Código
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCodigoSortDir((prev) =>
+                                prev === 'asc' ? 'desc' : 'asc'
+                              )
+                            }
+                            title={
+                              codigoSortDir === 'asc'
+                                ? 'Ordenado por Código ascendente. Clic para descendente.'
+                                : 'Ordenado por Código descendente. Clic para ascendente.'
+                            }
+                            aria-label="Alternar orden de columna Código"
+                            className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                          >
+                            <span>Código</span>
+                            {codigoSortDir === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
+                            )}
+                          </button>
                         </th>
                         <th className="px-2.5 py-2 text-left border-r border-[#1e4368]">
                           Descripción

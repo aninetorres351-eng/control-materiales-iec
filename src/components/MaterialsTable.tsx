@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Database,
   FileSpreadsheet,
   FilterX,
@@ -19,6 +21,7 @@ import {
   normalizeScannerSearch,
   parseDispatchDateTime,
   parseNumericInput,
+  type CodigoSortDirection,
 } from '../utils/formatters';
 import { normalizeMaterialText, roundQty } from '../utils/stockCalculator';
 
@@ -43,6 +46,8 @@ interface MaterialsTableProps {
   onOpenImport: () => void;
   onOpenConfig: () => void;
   onClearFilters: () => void;
+  codigoSortDir?: CodigoSortDirection;
+  onToggleCodigoSort?: () => void;
 }
 
 interface MaterialRowItemProps {
@@ -447,6 +452,8 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   onOpenImport,
   onOpenConfig,
   onClearFilters,
+  codigoSortDir = 'asc',
+  onToggleCodigoSort,
 }) => {
   const [signatureModalRow, setSignatureModalRow] = useState<MaterialIsometrico | null>(null);
 
@@ -530,7 +537,28 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
                   scope="col"
                   className={`border-r border-[#1e4368] last:border-r-0 px-2 py-2.5 text-[11px] font-semibold tracking-wide leading-tight whitespace-nowrap ${col.align} ${col.width}`}
                 >
-                  {col.label}
+                  {col.label === 'Código' && onToggleCodigoSort ? (
+                    <button
+                      type="button"
+                      onClick={onToggleCodigoSort}
+                      title={
+                        codigoSortDir === 'asc'
+                          ? 'Ordenado por Código ascendente. Clic para descendente.'
+                          : 'Ordenado por Código descendente. Clic para ascendente.'
+                      }
+                      aria-label="Alternar orden de columna Código"
+                      className="inline-flex items-center gap-1 hover:text-cyan-200 transition-colors cursor-pointer"
+                    >
+                      <span>{col.label}</span>
+                      {codigoSortDir === 'asc' ? (
+                        <ArrowUp className="w-3.5 h-3.5 text-cyan-300" />
+                      ) : (
+                        <ArrowDown className="w-3.5 h-3.5 text-cyan-300" />
+                      )}
+                    </button>
+                  ) : (
+                    col.label
+                  )}
                 </th>
               ))}
             </tr>

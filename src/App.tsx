@@ -94,6 +94,7 @@ import {
 } from './utils/codeGenerator';
 import {
   combinePeruDateWithCurrentTime,
+  compareByCodigoNatural,
   exportSalidasToXlsx,
   exportWorkbookToXlsx,
   findMasterItemByCode,
@@ -103,6 +104,7 @@ import {
   matchesCodigoQuery,
   normalizeScannerSearch,
   replaceDatePreservingTime,
+  type CodigoSortDirection,
 } from './utils/formatters';
 import {
   calculateMasterStock,
@@ -157,6 +159,11 @@ export function App() {
   // Master Filters
   const [filterMasterSearch, setFilterMasterSearch] = useState<string>('');
   const [filterMasterEstado, setFilterMasterEstado] = useState<StockFilter>('TODOS');
+
+  // Natural CODIGO Sort Direction (ascending by default on all tables)
+  const [salidasCodigoSort, setSalidasCodigoSort] = useState<CodigoSortDirection>('asc');
+  const [ingresosCodigoSort, setIngresosCodigoSort] = useState<CodigoSortDirection>('asc');
+  const [masterCodigoSort, setMasterCodigoSort] = useState<CodigoSortDirection>('asc');
 
   // Modals
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(false);
@@ -752,20 +759,28 @@ export function App() {
     const qDesc = filterDescripcion.trim().toLowerCase();
     const qDni = filterDni.trim().toLowerCase();
 
-    return materials.filter((row) => {
-      if (filterEstado !== 'TODOS' && row.estado !== filterEstado) return false;
-      if (qCodigo) {
-        const linkedCodigo =
-          stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo ?? '';
-        if (!matchesCodigoQuery(linkedCodigo, qCodigo)) return false;
-      }
-      if (qLinea && !row.linea_n.toLowerCase().includes(qLinea)) {
-        return false;
-      }
-      if (qDesc && !row.descripcion.toLowerCase().includes(qDesc)) return false;
-      if (qDni && !row.dni.toLowerCase().includes(qDni)) return false;
-      return true;
-    });
+    return materials
+      .filter((row) => {
+        if (filterEstado !== 'TODOS' && row.estado !== filterEstado) return false;
+        if (qCodigo) {
+          const linkedCodigo =
+            stockByDesc.get(normalizeMaterialText(row.descripcion))?.codigo ?? '';
+          if (!matchesCodigoQuery(linkedCodigo, qCodigo)) return false;
+        }
+        if (qLinea && !row.linea_n.toLowerCase().includes(qLinea)) {
+          return false;
+        }
+        if (qDesc && !row.descripcion.toLowerCase().includes(qDesc)) return false;
+        if (qDni && !row.dni.toLowerCase().includes(qDni)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const codeA = stockByDesc.get(normalizeMaterialText(a.descripcion))?.codigo ?? '';
+        const codeB = stockByDesc.get(normalizeMaterialText(b.descripcion))?.codigo ?? '';
+        const cmp = compareByCodigoNatural(codeA, codeB, salidasCodigoSort);
+        if (cmp !== 0) return cmp;
+        return a.id - b.id;
+      });
   }, [
     materials,
     stockByDesc,
@@ -774,6 +789,7 @@ export function App() {
     filterDescripcion,
     filterDni,
     filterEstado,
+    salidasCodigoSort,
   ]);
 
   const salidasSummary = useMemo(() => {
@@ -801,17 +817,23 @@ export function App() {
   // Ingresos Filters & Summary
   const filteredIngresos = useMemo(() => {
     const q = filterIngresoSearch.trim().toLowerCase();
-    if (!q) return ingresos;
-    return ingresos.filter(
-      (row) =>
-        matchesCodigoQuery(row.codigo, q) ||
-        row.descripcion.toLowerCase().includes(q) ||
-        row.documento_guia.toLowerCase().includes(q) ||
-        (showTagSerie &&
-          ((row.tag ?? '').toLowerCase().includes(q) ||
-            (row.serie ?? '').toLowerCase().includes(q)))
-    );
-  }, [ingresos, filterIngresoSearch, showTagSerie]);
+    const list = !q
+      ? ingresos
+      : ingresos.filter(
+          (row) =>
+            matchesCodigoQuery(row.codigo, q) ||
+            row.descripcion.toLowerCase().includes(q) ||
+            row.documento_guia.toLowerCase().includes(q) ||
+            (showTagSerie &&
+              ((row.tag ?? '').toLowerCase().includes(q) ||
+                (row.serie ?? '').toLowerCase().includes(q)))
+        );
+    return [...list].sort((a, b) => {
+      const cmp = compareByCodigoNatural(a.codigo, b.codigo, ingresosCodigoSort);
+      if (cmp !== 0) return cmp;
+      return a.id - b.id;
+    });
+  }, [ingresos, filterIngresoSearch, showTagSerie, ingresosCodigoSort]);
 
   const ingresosSummary = useMemo(() => {
     let totalCant = 0;
@@ -827,25 +849,31 @@ export function App() {
   // Master Filters & Summary
   const filteredMasterItems = useMemo(() => {
     const q = filterMasterSearch.trim().toLowerCase();
-    return masterItems.filter((item) => {
-      if (filterMasterEstado !== 'TODOS' && item.estadoStock !== filterMasterEstado) {
-        return false;
-      }
-      if (
-        q &&
-        !matchesCodigoQuery(item.codigo, q) &&
-        !item.descripcion.toLowerCase().includes(q) &&
-        !(
-          showTagSerie &&
-          ((item.tag ?? '').toLowerCase().includes(q) ||
-            (item.serie ?? '').toLowerCase().includes(q))
-        )
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [masterItems, filterMasterSearch, filterMasterEstado, showTagSerie]);
+    return masterItems
+      .filter((item) => {
+        if (filterMasterEstado !== 'TODOS' && item.estadoStock !== filterMasterEstado) {
+          return false;
+        }
+        if (
+          q &&
+          !matchesCodigoQuery(item.codigo, q) &&
+          !item.descripcion.toLowerCase().includes(q) &&
+          !(
+            showTagSerie &&
+            ((item.tag ?? '').toLowerCase().includes(q) ||
+              (item.serie ?? '').toLowerCase().includes(q))
+          )
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmp = compareByCodigoNatural(a.codigo, b.codigo, masterCodigoSort);
+        if (cmp !== 0) return cmp;
+        return a.descripcion.localeCompare(b.descripcion);
+      });
+  }, [masterItems, filterMasterSearch, filterMasterEstado, showTagSerie, masterCodigoSort]);
 
   const masterSummary = useMemo(() => {
     let conStock = 0;
@@ -2807,6 +2835,10 @@ export function App() {
               onOpenImport={() => setIsImportOpen(true)}
               onOpenConfig={() => setIsConfigOpen(true)}
               onClearFilters={clearSalidasFilters}
+              codigoSortDir={salidasCodigoSort}
+              onToggleCodigoSort={() =>
+                setSalidasCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+              }
             />
           </>
         )}
@@ -2918,6 +2950,10 @@ export function App() {
               onClearAll={() => setConfirmAction('clear-ingresos')}
               onOpenImport={() => setIsImportIngresosOpen(true)}
               onClearFilters={() => setFilterIngresoSearch('')}
+              codigoSortDir={ingresosCodigoSort}
+              onToggleCodigoSort={() =>
+                setIngresosCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+              }
             />
           </>
         )}
@@ -3090,6 +3126,10 @@ export function App() {
                 setFilterMasterSearch('');
                 setFilterMasterEstado('TODOS');
               }}
+              codigoSortDir={masterCodigoSort}
+              onToggleCodigoSort={() =>
+                setMasterCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+              }
             />
           </>
         )}

@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { getProjectMeta, type ProjectCode } from '../types/database';
 import {
+  compareByCodigoNatural,
   formatQuantity,
   getPeruCurrentHms,
   getPeruTodayYmd,
@@ -105,7 +106,16 @@ export function formatKardexFecha(raw: string): { display: string; ymd: string }
 export async function generateKardexPdf(
   params: GenerateKardexPdfParams
 ): Promise<string> {
-  const { worker, rows, projectFilterLabel, dateFrom, dateTo, issuedBy } = params;
+  const { worker, rows: rawRows, projectFilterLabel, dateFrom, dateTo, issuedBy } =
+    params;
+  const rows = [...rawRows].sort((a, b) => {
+    const cmp = compareByCodigoNatural(a.codigo, b.codigo, 'asc');
+    if (cmp !== 0) return cmp;
+    const keyA = a.ymd || '9999-99-99';
+    const keyB = b.ymd || '9999-99-99';
+    if (keyA !== keyB) return keyA.localeCompare(keyB);
+    return a.id - b.id;
+  });
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth(); // 210
   const pageHeight = doc.internal.pageSize.getHeight(); // 297

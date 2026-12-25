@@ -4,6 +4,7 @@ import type {
   MasterStockItem,
   MaterialIsometrico,
 } from '../types/database';
+import { compareByCodigoNatural } from './formatters';
 
 export function normalizeMaterialText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
@@ -232,6 +233,10 @@ export function calculateMasterStock(
     }
   }
 
-  items.sort((a, b) => a.descripcion.localeCompare(b.descripcion));
+  items.sort((a, b) => {
+    const cmp = compareByCodigoNatural(a.codigo, b.codigo, 'asc');
+    if (cmp !== 0) return cmp;
+    return a.descripcion.localeCompare(b.descripcion);
+  });
   return { items, stockByDesc };
 }
