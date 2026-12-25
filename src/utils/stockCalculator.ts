@@ -4,7 +4,7 @@ import type {
   MasterStockItem,
   MaterialIsometrico,
 } from '../types/database';
-import { compareByCodigoNatural } from './formatters';
+import { compareByCodigoNatural, parseDispatchDateTime } from './formatters';
 
 export function normalizeMaterialText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
@@ -27,6 +27,38 @@ export function computeEstadoStock(
     return 'STOCK BAJO';
   }
   return 'CON STOCK';
+}
+
+function compareIngresosChronologicalAsc(a: IngresoAlmacen, b: IngresoAlmacen): number {
+  const pa = parseDispatchDateTime(a.fecha_ingreso);
+  const pb = parseDispatchDateTime(b.fecha_ingreso);
+  if (pa.ymd && pb.ymd && pa.ymd !== pb.ymd) {
+    return pa.ymd.localeCompare(pb.ymd);
+  }
+  if (pa.ymd && pb.ymd && pa.hms && pb.hms && pa.hms !== pb.hms) {
+    return pa.hms.localeCompare(pb.hms);
+  }
+  const ca = a.created_at ? Date.parse(a.created_at) : 0;
+  const cb = b.created_at ? Date.parse(b.created_at) : 0;
+  if (Number.isFinite(ca) && Number.isFinite(cb) && ca !== cb) {
+    return ca - cb;
+  }
+  return (a.id || 0) - (b.id || 0);
+}
+
+function isPhysicalLocation(rawValue?: string): boolean {
+  const clean = (rawValue ?? '').trim();
+  return clean.length > 0 && clean.toUpperCase() !== 'DESPACHADO';
+}
+
+function resolveDisplayedUbicacion(
+  stockActual: number,
+  ubicacionFisica: string
+): string {
+  if (stockActual === 0) {
+    return 'DESPACHADO';
+  }
+  return ubicacionFisica;
 }
 
 export function calculateMasterStock(
@@ -55,6 +87,9 @@ export function calculateMasterStock(
     }
   };
 
+  // Sort ingresos oldest -> newest so the latest non-empty physical location always wins
+  const chronologicalIngresos = [...ingresos].sort(compareIngresosChronologicalAsc);
+
   // 2. Group ingresos uniquely by normalized Description (and Codigo if distinct non-empty codes exist)
   const descBuckets = new Map<
     string,
@@ -67,7 +102,8 @@ export function calculateMasterStock(
           und: string;
           tags: string[];
           series: string[];
-          ubicaciones: string[];
+          latestUbicacionFisica: string;
+          latestUbicacionRef: IngresoAlmacen | null;
           totalIngresado: number;
         }
       >;
@@ -76,16 +112,19 @@ export function calculateMasterStock(
         und: string;
         tags: string[];
         series: string[];
-        ubicaciones: string[];
+        latestUbicacionFisica: string;
+        latestUbicacionRef: IngresoAlmacen | null;
         totalIngresado: number;
       } | null;
     }
   >();
 
-  for (const ing of ingresos) {
+  for (const ing of chronologicalIngresos) {
     const normDesc = normalizeMaterialText(ing.descripcion);
     const normCode = normalizeMaterialText(ing.codigo);
     const qty = Number(ing.cant) || 0;
+    const rawUbi = (ing.ubicacion ?? '').trim();
+    const hasPhysicalUbi = isPhysicalLocation(rawUbi);
 
     if (!normDesc && !normCode) continue;
     const bucketKey = normDesc || `__CODE__:${normCode}`;
@@ -103,21 +142,23 @@ export function calculateMasterStock(
         if (!existing.und && ing.und.trim()) existing.und = ing.und.trim();
         appendUniqueMeta(existing.tags, ing.tag);
         appendUniqueMeta(existing.series, ing.serie);
-        appendUniqueMeta(existing.ubicaciones, ing.ubicacion);
+        if (hasPhysicalUbi) {
+          existing.latestUbicacionFisica = rawUbi;
+          existing.latestUbicacionRef = ing;
+        }
       } else {
         const tags: string[] = [];
         const series: string[] = [];
-        const ubicaciones: string[] = [];
         appendUniqueMeta(tags, ing.tag);
         appendUniqueMeta(series, ing.serie);
-        appendUniqueMeta(ubicaciones, ing.ubicacion);
         bucket.codedGroups.set(normCode, {
           codigo: ing.codigo.trim(),
           descripcion: ing.descripcion.trim() || ing.codigo.trim(),
           und: ing.und.trim(),
           tags,
           series,
-          ubicaciones,
+          latestUbicacionFisica: hasPhysicalUbi ? rawUbi : '',
+          latestUbicacionRef: hasPhysicalUbi ? ing : null,
           totalIngresado: roundQty(qty),
         });
       }
@@ -127,25 +168,41 @@ export function calculateMasterStock(
         if (!bucket.uncoded.und && ing.und.trim()) bucket.uncoded.und = ing.und.trim();
         appendUniqueMeta(bucket.uncoded.tags, ing.tag);
         appendUniqueMeta(bucket.uncoded.series, ing.serie);
-        appendUniqueMeta(bucket.uncoded.ubicaciones, ing.ubicacion);
+        if (hasPhysicalUbi) {
+          bucket.uncoded.latestUbicacionFisica = rawUbi;
+          bucket.uncoded.latestUbicacionRef = ing;
+        }
       } else {
         const tags: string[] = [];
         const series: string[] = [];
-        const ubicaciones: string[] = [];
         appendUniqueMeta(tags, ing.tag);
         appendUniqueMeta(series, ing.serie);
-        appendUniqueMeta(ubicaciones, ing.ubicacion);
         bucket.uncoded = {
           descripcion: ing.descripcion.trim(),
           und: ing.und.trim(),
           tags,
           series,
-          ubicaciones,
+          latestUbicacionFisica: hasPhysicalUbi ? rawUbi : '',
+          latestUbicacionRef: hasPhysicalUbi ? ing : null,
           totalIngresado: roundQty(qty),
         };
       }
     }
   }
+
+  const pickLatestPhysicalLocation = (
+    codedUbi: string,
+    codedRef: IngresoAlmacen | null,
+    uncodedUbi: string,
+    uncodedRef: IngresoAlmacen | null
+  ): string => {
+    if (codedRef && uncodedRef) {
+      return compareIngresosChronologicalAsc(codedRef, uncodedRef) >= 0
+        ? codedUbi
+        : uncodedUbi;
+    }
+    return uncodedUbi || codedUbi;
+  };
 
   const items: MasterStockItem[] = [];
   const stockByDesc = new Map<string, MasterStockItem>();
@@ -164,8 +221,12 @@ export function calculateMasterStock(
       bucket.uncoded.tags.forEach((t) => appendUniqueMeta(mergedTags, t));
       const mergedSeries = [...coded.series];
       bucket.uncoded.series.forEach((s) => appendUniqueMeta(mergedSeries, s));
-      const mergedUbicaciones = [...coded.ubicaciones];
-      bucket.uncoded.ubicaciones.forEach((u) => appendUniqueMeta(mergedUbicaciones, u));
+      const ubicacionFisica = pickLatestPhysicalLocation(
+        coded.latestUbicacionFisica,
+        coded.latestUbicacionRef,
+        bucket.uncoded.latestUbicacionFisica,
+        bucket.uncoded.latestUbicacionRef
+      );
       const totalSalidas = salidasByDesc.get(bucketKey) ?? 0;
       const stockActual = roundQty(mergedIngresado - totalSalidas);
 
@@ -177,7 +238,8 @@ export function calculateMasterStock(
         und,
         tag: mergedTags.join(', '),
         serie: mergedSeries.join(', '),
-        ubicacion: mergedUbicaciones.join(', '),
+        ubicacionFisica,
+        ubicacion: resolveDisplayedUbicacion(stockActual, ubicacionFisica),
         totalIngresado: mergedIngresado,
         totalSalidas,
         stockActual,
@@ -202,7 +264,11 @@ export function calculateMasterStock(
           und: coded.und,
           tag: coded.tags.join(', '),
           serie: coded.series.join(', '),
-          ubicacion: coded.ubicaciones.join(', '),
+          ubicacionFisica: coded.latestUbicacionFisica,
+          ubicacion: resolveDisplayedUbicacion(
+            stockActual,
+            coded.latestUbicacionFisica
+          ),
           totalIngresado: coded.totalIngresado,
           totalSalidas: assignedSalidas,
           stockActual,
@@ -231,7 +297,11 @@ export function calculateMasterStock(
         und: bucket.uncoded.und,
         tag: bucket.uncoded.tags.join(', '),
         serie: bucket.uncoded.series.join(', '),
-        ubicacion: bucket.uncoded.ubicaciones.join(', '),
+        ubicacionFisica: bucket.uncoded.latestUbicacionFisica,
+        ubicacion: resolveDisplayedUbicacion(
+          stockActual,
+          bucket.uncoded.latestUbicacionFisica
+        ),
         totalIngresado: bucket.uncoded.totalIngresado,
         totalSalidas,
         stockActual,

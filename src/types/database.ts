@@ -151,6 +151,7 @@ export interface MasterStockItem {
   tag?: string;
   serie?: string;
   ubicacion?: string;
+  ubicacionFisica?: string;
   totalIngresado: number;
   totalSalidas: number;
   stockActual: number;

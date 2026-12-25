@@ -1298,7 +1298,14 @@ export const QuickBarcodeDispatchBar: React.FC<QuickBarcodeDispatchBarProps> = (
                                     {item.descripcion}
                                   </span>
                                   {item.ubicacion && (
-                                    <span className="text-[10px] font-medium text-cyan-900 bg-cyan-50 border border-cyan-200 px-1.5 py-0.5 rounded shrink-0">
+                                    <span
+                                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0 border ${
+                                        item.stockActual === 0 &&
+                                        item.ubicacion === 'DESPACHADO'
+                                          ? 'text-slate-600 bg-slate-100 border-slate-300 font-bold'
+                                          : 'text-cyan-900 bg-cyan-50 border-cyan-200'
+                                      }`}
+                                    >
                                       {item.ubicacion}
                                     </span>
                                   )}

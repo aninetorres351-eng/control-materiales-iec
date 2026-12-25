@@ -246,7 +246,18 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       </>
                     )}
                     <td className="border-r border-slate-300 px-1.5 py-1 whitespace-nowrap">
-                      {onUpdateUbicacion ? (
+                      {item.stockActual === 0 ? (
+                        <span
+                          title={
+                            item.ubicacionFisica
+                              ? `Sin stock restante · Última ubicación física: ${item.ubicacionFisica}`
+                              : 'Sin stock restante (stock en 0)'
+                          }
+                          className="inline-block px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase rounded border bg-slate-100 text-slate-600 border-slate-300"
+                        >
+                          DESPACHADO
+                        </span>
+                      ) : onUpdateUbicacion ? (
                         <div className="relative flex items-center">
                           <input
                             type="text"

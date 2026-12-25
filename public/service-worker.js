@@ -1,4 +1,4 @@
-const CACHE_NAME = 'iec-malvinas-pwa-v30';
+const CACHE_NAME = 'iec-malvinas-pwa-v31';
 const CORE_ASSETS = [
   '/manifest.json',
   '/icon-512.png',
