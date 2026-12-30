@@ -224,7 +224,7 @@ const MaterialRowItem: React.FC<MaterialRowItemProps> = ({
 
       {/* 5. Descripción */}
       <td
-        className="border-r border-slate-200 px-2.5 py-1.5 min-w-[180px] leading-snug break-words"
+        className="border-r border-slate-200 px-2 py-1.5 min-w-[160px] leading-snug break-words"
         title={row.descripcion}
       >
         {row.descripcion}
@@ -465,7 +465,7 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
     { label: 'Hoja', align: 'text-center', width: 'w-14' },
     { label: 'Línea N°', align: 'text-left', width: 'w-28' },
     { label: 'Código', align: 'text-left', width: 'w-24' },
-    { label: 'Descripción', align: 'text-left', width: 'min-w-[180px]' },
+    { label: 'Descripción', align: 'text-left', width: 'min-w-[160px]' },
     { label: 'Categoría', align: 'text-left', width: 'w-24' },
     { label: 'Cant. Retirada', align: 'text-right', width: 'w-24' },
     { label: 'Unidad', align: 'text-center', width: 'w-16' },
@@ -513,8 +513,8 @@ export const MaterialsTable: React.FC<MaterialsTableProps> = ({
   }
 
   return (
-    <div className="bg-white/85 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
-      <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-295px)] min-h-[320px]">
+    <div className="w-full bg-white/85 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+      <div className="excel-grid-scroll w-full overflow-x-auto max-h-[calc(100vh-295px)] min-h-[320px]">
         <table className="w-full border-collapse text-left">
           <thead className="sticky top-0 z-10 bg-[#0f2942] text-white shadow-xs">
             <tr>

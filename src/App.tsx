@@ -2687,7 +2687,7 @@ export function App() {
 
       {/* Enterprise Top Header */}
       <header className="relative z-20 bg-gradient-to-r from-[#0b1f33] via-[#0f2942] to-[#133654] text-white border-b-2 border-cyan-500/60 shadow-sm no-print">
-        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+        <div className="w-full max-w-full px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/icon-512.png"
@@ -2821,7 +2821,7 @@ export function App() {
         aria-label="Módulos principales de almacén"
         className="relative z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 shadow-2xs no-print"
       >
-        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 flex items-center gap-1.5 overflow-x-auto">
+        <div className="w-full max-w-full px-4 flex items-center gap-1.5 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('salidas')}
@@ -2911,7 +2911,7 @@ export function App() {
         aria-label="Selector de proyecto"
         className="relative z-20 bg-white border-b border-slate-200 shadow-2xs no-print"
       >
-        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center gap-2">
+        <div className="w-full max-w-full px-4 py-2 flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
             Proyecto:
           </span>
@@ -2940,7 +2940,7 @@ export function App() {
         </div>
       </div>
 
-      <main className="relative z-10 flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3.5 no-print">
+      <main className="relative z-10 flex-1 w-full max-w-full px-4 py-4 space-y-3.5 no-print">
         {/* Missing Project Column Migration Banner */}
         {missingProjectSchema && (
           <div

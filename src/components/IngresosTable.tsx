@@ -387,13 +387,13 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
         </div>
       </div>
 
-      <div className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
-        <div className="excel-grid-scroll overflow-x-auto max-h-[calc(100vh-330px)] min-h-[340px]">
+      <div className="w-full bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm overflow-hidden">
+        <div className="excel-grid-scroll w-full overflow-x-auto max-h-[calc(100vh-330px)] min-h-[340px]">
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-[#0f2942] text-white shadow-xs">
               <tr>
                 {isAdmin && selectionMode && (
-                  <th className="border-r border-[#1e4368] px-2 py-2.5 text-center w-10">
+                  <th className="border-r border-[#1e4368] px-2 py-2.5 text-center w-9 whitespace-nowrap">
                     <input
                       type="checkbox"
                       aria-label="Seleccionar todos los ingresos visibles"
@@ -406,7 +406,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                     />
                   </th>
                 )}
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-32">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   {onToggleCodigoSort ? (
                     <button
                       type="button"
@@ -430,42 +430,42 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                     'CODIGO'
                   )}
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Descripción
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap">
                   Und
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap w-28">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide text-right whitespace-nowrap">
                   Cant.
                 </th>
                 {showTagSerie && (
                   <>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
+                    <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                       Tag
                     </th>
-                    <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-36">
+                    <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                       Serie
                     </th>
                   </>
                 )}
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Ubicación
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Fecha y Hora Ingreso
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-40">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Documento / Guía
                 </th>
-                <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
+                <th className="border-r border-[#1e4368] px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Tipo de Movimiento
                 </th>
-                <th className="border-r border-[#1e4368] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
+                <th className="border-r border-[#1e4368] last:border-r-0 px-2 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap">
                   Realizado por
                 </th>
                 {showActionsCol && (
-                  <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-24">
+                  <th className="px-2 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
                     Acción
                   </th>
                 )}
@@ -476,7 +476,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 Array.from({ length: 7 }).map((_, idx) => (
                   <tr key={idx} className="border-b border-slate-200 bg-white">
                     {Array.from({ length: colCount }).map((__, cIdx) => (
-                      <td key={cIdx} className="border-r border-slate-200 px-2.5 py-2.5">
+                      <td key={cIdx} className="border-r border-slate-200 px-2 py-2.5">
                         <div className="h-4 bg-slate-200/80 rounded animate-pulse w-full" />
                       </td>
                     ))}
@@ -552,16 +552,16 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           />
                         </td>
                       )}
-                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular font-semibold text-[#1e3a5f] whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 font-mono-tabular font-semibold text-[#1e3a5f] whitespace-nowrap">
                         {row.codigo || <span className="text-slate-400 font-normal">—</span>}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 min-w-[240px]">
+                      <td className="border-r border-slate-300 px-2 py-2 min-w-[160px] leading-snug break-words">
                         {row.descripcion}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 text-center uppercase text-[11px] font-medium text-slate-700 whitespace-nowrap">
                         {row.und || '—'}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
                         {formatQuantity(row.cant)}
                       </td>
                       {showTagSerie && (
@@ -677,18 +677,18 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
                         {formattedFecha || <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 font-mono-tabular text-[11px] text-slate-700 whitespace-nowrap">
                         {row.documento_guia || <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="border-r border-slate-300 px-2.5 py-2 text-[11px] font-semibold text-emerald-900 whitespace-nowrap">
+                      <td className="border-r border-slate-300 px-2 py-2 text-[11px] font-semibold text-emerald-900 whitespace-nowrap">
                         {row.tipo_movimiento || (
                           <span className="text-slate-400 font-normal">—</span>
                         )}
                       </td>
-                      <td className="border-r border-slate-300 last:border-r-0 px-2.5 py-2 text-[11px] font-medium text-slate-800 whitespace-nowrap">
+                      <td className="border-r border-slate-300 last:border-r-0 px-2 py-2 text-[11px] font-medium text-slate-800 whitespace-nowrap">
                         {row.usuario_registro || (
                           <span className="text-slate-400 font-normal">—</span>
                         )}
