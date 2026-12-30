@@ -32,6 +32,10 @@ import { BarcodeLabelModal } from './components/BarcodeLabelModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ClearMenuButton } from './components/ClearMenuButton';
 import { ConfirmModal } from './components/ConfirmModal';
+import {
+  EditIngresoModal,
+  type EditIngresoUpdates,
+} from './components/EditIngresoModal';
 import { ImportIngresosModal } from './components/ImportIngresosModal';
 import { ImportMaterialsModal } from './components/ImportMaterialsModal';
 import { IngresosTable } from './components/IngresosTable';
@@ -177,6 +181,7 @@ export function App() {
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState<boolean>(false);
   const [isBackupOpen, setIsBackupOpen] = useState<boolean>(false);
   const [isKardexOpen, setIsKardexOpen] = useState<boolean>(false);
+  const [editingIngreso, setEditingIngreso] = useState<IngresoAlmacen | null>(null);
   const [lastBackupInfo, setLastBackupInfo] = useState<LastBackupInfo>(() =>
     getLastBackupInfo()
   );
@@ -654,6 +659,7 @@ export function App() {
     setIsChangePasswordOpen(false);
     setIsBackupOpen(false);
     setIsKardexOpen(false);
+    setEditingIngreso(null);
     autoBackupKeyRef.current = '';
     setActiveTab('salidas');
     setBarcodeItem(null);
@@ -679,6 +685,7 @@ export function App() {
     setMaterials([]);
     setIngresos([]);
     setAuditLogs([]);
+    setEditingIngreso(null);
     setBarcodeItem(null);
     setSelectedMasterKeys([]);
     setIsA4PreviewOpen(false);
@@ -1915,6 +1922,183 @@ export function App() {
     ]);
   };
 
+  const handleSaveEditedIngreso = async (
+    originalRow: IngresoAlmacen,
+    updates: EditIngresoUpdates
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) {
+      return { ok: false, error: 'Configura la conexión a Supabase antes de editar.' };
+    }
+
+    const userDisplay = resolveUserDisplayName(currentUser);
+    const nextTipo = updates.tipo_movimiento.trim() || 'EDICIÓN DE INGRESO';
+
+    const dbPayload: Record<string, unknown> = {
+      codigo: updates.codigo.trim(),
+      descripcion: updates.descripcion.trim(),
+      und: updates.und.trim().toUpperCase(),
+      cant: updates.cant,
+      ubicacion: updates.ubicacion.trim(),
+      fecha_ingreso: updates.fecha_ingreso,
+      documento_guia: updates.documento_guia.trim(),
+      usuario_registro: userDisplay,
+      tipo_movimiento: nextTipo,
+    };
+
+    if (showTagSerie) {
+      dbPayload.tag = (updates.tag ?? '').trim();
+      dbPayload.serie = (updates.serie ?? '').trim();
+    }
+
+    const nextRow: IngresoAlmacen = {
+      ...originalRow,
+      codigo: String(dbPayload.codigo),
+      descripcion: String(dbPayload.descripcion),
+      und: String(dbPayload.und),
+      cant: updates.cant,
+      tag: showTagSerie ? String(dbPayload.tag ?? '') : originalRow.tag,
+      serie: showTagSerie ? String(dbPayload.serie ?? '') : originalRow.serie,
+      ubicacion: String(dbPayload.ubicacion),
+      fecha_ingreso: updates.fecha_ingreso,
+      documento_guia: String(dbPayload.documento_guia),
+      usuario_registro: userDisplay,
+      tipo_movimiento: nextTipo,
+    };
+
+    setActionError(null);
+    // Retry cleanly if optional schema columns are missing
+    const droppedCols = new Set<string>();
+    let lastError: { message?: string; code?: string } | null = null;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const attemptPayload: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(dbPayload)) {
+        if (!droppedCols.has(k)) attemptPayload[k] = v;
+      }
+
+      const { error } = await supabase
+        .from('ingresos_almacen')
+        .update(attemptPayload)
+        .eq('id', originalRow.id)
+        .eq('proyecto', activeProject);
+
+      if (!error) {
+        lastError = null;
+        break;
+      }
+
+      lastError = error;
+      if (isSchemaMissingError(error)) {
+        const msg = (error.message ?? '').toLowerCase();
+        if (msg.includes('proyecto')) {
+          setMissingProjectSchema(true);
+          return {
+            ok: false,
+            error:
+              'Falta la columna proyecto en Supabase. Ejecuta el SQL de migración en Configurar Supabase.',
+          };
+        }
+        let strippedAny = false;
+        for (const optCol of ['ubicacion', 'tag', 'serie']) {
+          if (msg.includes(optCol) && !droppedCols.has(optCol)) {
+            droppedCols.add(optCol);
+            setMissingProjectSchema(true);
+            strippedAny = true;
+          }
+        }
+        if (
+          (msg.includes('usuario_registro') || msg.includes('tipo_movimiento')) &&
+          (!droppedCols.has('usuario_registro') || !droppedCols.has('tipo_movimiento'))
+        ) {
+          droppedCols.add('usuario_registro');
+          droppedCols.add('tipo_movimiento');
+          setMissingAuditSchema(true);
+          strippedAny = true;
+        }
+        if (strippedAny) continue;
+      }
+      break;
+    }
+
+    if (lastError) {
+      return {
+        ok: false,
+        error: `Error al actualizar el ingreso en Supabase: ${lastError.message}`,
+      };
+    }
+
+    // Update local state so MASTER GENERAL (Stock) immediately recalculates exact difference
+    setIngresos((prev) =>
+      prev.map((item) => (item.id === originalRow.id ? nextRow : item))
+    );
+
+    const changes: string[] = [];
+    const prevCode = (originalRow.codigo ?? '').trim();
+    const nextCode = nextRow.codigo;
+    if (prevCode !== nextCode) {
+      changes.push(`Código: "${prevCode || 'S/C'}" -> "${nextCode || 'S/C'}"`);
+    }
+    if ((originalRow.descripcion ?? '').trim() !== nextRow.descripcion) {
+      changes.push(
+        `Descripción: "${originalRow.descripcion}" -> "${nextRow.descripcion}"`
+      );
+    }
+    if ((originalRow.und ?? '').trim().toUpperCase() !== nextRow.und) {
+      changes.push(`Und: "${originalRow.und}" -> "${nextRow.und}"`);
+    }
+    const prevCant = Number(originalRow.cant) || 0;
+    const cantDiff = roundQty(nextRow.cant - prevCant);
+    if (cantDiff !== 0) {
+      changes.push(
+        `Cantidad: ${formatQuantity(prevCant)} -> ${formatQuantity(
+          nextRow.cant
+        )} (Dif. Stock: ${cantDiff > 0 ? '+' : ''}${formatQuantity(cantDiff)} ${nextRow.und})`
+      );
+    }
+    if (showTagSerie) {
+      if ((originalRow.tag ?? '') !== (nextRow.tag ?? '')) {
+        changes.push(`Tag: "${originalRow.tag ?? ''}" -> "${nextRow.tag ?? ''}"`);
+      }
+      if ((originalRow.serie ?? '') !== (nextRow.serie ?? '')) {
+        changes.push(`Serie: "${originalRow.serie ?? ''}" -> "${nextRow.serie ?? ''}"`);
+      }
+    }
+    if ((originalRow.ubicacion ?? '') !== (nextRow.ubicacion ?? '')) {
+      changes.push(
+        `Ubicación: "${originalRow.ubicacion ?? ''}" -> "${nextRow.ubicacion ?? ''}"`
+      );
+    }
+    if ((originalRow.fecha_ingreso ?? '') !== nextRow.fecha_ingreso) {
+      changes.push(
+        `Fecha: "${originalRow.fecha_ingreso}" -> "${nextRow.fecha_ingreso}"`
+      );
+    }
+    if ((originalRow.documento_guia ?? '') !== nextRow.documento_guia) {
+      changes.push(
+        `Guía: "${originalRow.documento_guia}" -> "${nextRow.documento_guia}"`
+      );
+    }
+    if ((originalRow.tipo_movimiento ?? '') !== nextRow.tipo_movimiento) {
+      changes.push(
+        `Tipo: "${originalRow.tipo_movimiento}" -> "${nextRow.tipo_movimiento}"`
+      );
+    }
+
+    await logAudit([
+      {
+        tipo_movimiento: 'EDICIÓN DE INGRESO',
+        detalle: `Ingreso ID #${originalRow.id} editado (${projectMeta.label}) [${
+          nextRow.codigo || 'S/C'
+        }] ${nextRow.descripcion}${
+          changes.length > 0 ? ` · ${changes.join(' · ')}` : ' · Sin cambios detectados'
+        }`,
+      },
+    ]);
+
+    return { ok: true };
+  };
+
   const handleDeleteIngreso = async (id: number) => {
     const supabase = getSupabaseClient();
     if (!supabase || !currentUser || !isAdmin) return;
@@ -3082,6 +3266,7 @@ export function App() {
               deletingSelected={deletingSelectedIngresos}
               onAddSingle={handleAddSingleIngreso}
               onUpdateIngresoMeta={handleUpdateIngresoMeta}
+              onEditIngreso={(row) => setEditingIngreso(row)}
               onDeleteIngreso={handleDeleteIngreso}
               onToggleSelectionMode={() => {
                 setIngresosSelectionMode((prev) => !prev);
@@ -3337,6 +3522,13 @@ export function App() {
         currentUser={currentUser}
         onClose={() => setIsImportIngresosOpen(false)}
         onImported={loadAllData}
+      />
+
+      <EditIngresoModal
+        row={editingIngreso}
+        activeProject={activeProject}
+        onClose={() => setEditingIngreso(null)}
+        onSave={handleSaveEditedIngreso}
       />
 
       <ChangePasswordModal

@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   FilterX,
   Loader2,
+  Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ interface IngresosTableProps {
     row: IngresoAlmacen,
     updates: { tag?: string; serie?: string; ubicacion?: string }
   ) => Promise<void>;
+  onEditIngreso?: (row: IngresoAlmacen) => void;
   onDeleteIngreso: (id: number) => Promise<void>;
   onToggleSelectionMode: () => void;
   onToggleSelectRow: (id: number) => void;
@@ -63,6 +65,7 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   deletingSelected,
   onAddSingle,
   onUpdateIngresoMeta,
+  onEditIngreso,
   onDeleteIngreso,
   onToggleSelectionMode,
   onToggleSelectRow,
@@ -75,8 +78,12 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
   onToggleCodigoSort,
 }) => {
   const showTagSerie = projectSupportsTagSerie(activeProject);
+  const showActionsCol = isAdmin || Boolean(onEditIngreso);
   const colCount =
-    (isAdmin ? (selectionMode ? 11 : 10) : 9) + (showTagSerie ? 2 : 0);
+    8 +
+    (isAdmin && selectionMode ? 1 : 0) +
+    (showTagSerie ? 2 : 0) +
+    (showActionsCol ? 1 : 0);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [codigo, setCodigo] = useState('');
@@ -457,8 +464,8 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                 <th className="border-r border-[#1e4368] last:border-r-0 px-2.5 py-2.5 text-[11px] font-semibold tracking-wide whitespace-nowrap w-44">
                   Realizado por
                 </th>
-                {isAdmin && (
-                  <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-20">
+                {showActionsCol && (
+                  <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-24">
                     Acción
                   </th>
                 )}
@@ -686,29 +693,45 @@ export const IngresosTable: React.FC<IngresosTableProps> = ({
                           <span className="text-slate-400 font-normal">—</span>
                         )}
                       </td>
-                      {isAdmin && (
-                        <td className="px-2 py-1.5 text-center">
-                          <button
-                            type="button"
-                            disabled={deletingId === row.id}
-                            onClick={async () => {
-                              setDeletingId(row.id);
-                              await onDeleteIngreso(row.id);
-                              setDeletingId(null);
-                            }}
-                            title="Eliminar ingreso (1 x 1)"
-                            className={`p-1 rounded transition-colors cursor-pointer disabled:opacity-40 ${
-                              selectionMode
-                                ? 'bg-red-600 text-white hover:bg-red-700 shadow-xs'
-                                : 'text-red-700 hover:bg-red-100'
-                            }`}
-                          >
-                            {deletingId === row.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-3.5 h-3.5" />
+                      {showActionsCol && (
+                        <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center justify-center gap-1">
+                            {onEditIngreso && (
+                              <button
+                                type="button"
+                                onClick={() => onEditIngreso(row)}
+                                title="Editar ingreso"
+                                aria-label={`Editar ingreso ${row.codigo || row.descripcion}`}
+                                className="p-1 rounded text-[#1e3a5f] hover:bg-sky-100 transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
                             )}
-                          </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                disabled={deletingId === row.id}
+                                onClick={async () => {
+                                  setDeletingId(row.id);
+                                  await onDeleteIngreso(row.id);
+                                  setDeletingId(null);
+                                }}
+                                title="Eliminar ingreso (1 x 1)"
+                                aria-label={`Eliminar ingreso ${row.codigo || row.descripcion}`}
+                                className={`p-1 rounded transition-colors cursor-pointer disabled:opacity-40 ${
+                                  selectionMode
+                                    ? 'bg-red-600 text-white hover:bg-red-700 shadow-xs'
+                                    : 'text-red-700 hover:bg-red-100'
+                                }`}
+                              >
+                                {deletingId === row.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
