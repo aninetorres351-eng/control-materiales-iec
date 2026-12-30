@@ -16,6 +16,7 @@ interface MasterStockTableProps {
   onClearFilters: () => void;
   codigoSortDir?: CodigoSortDirection;
   onToggleCodigoSort?: () => void;
+  highlightedKey?: string | null;
 }
 
 export const MasterStockTable: React.FC<MasterStockTableProps> = ({
@@ -31,8 +32,9 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
   onClearFilters,
   codigoSortDir = 'asc',
   onToggleCodigoSort,
+  highlightedKey = null,
 }) => {
-  const columnCount = showTagSerie ? 12 : 10;
+  const columnCount = showTagSerie ? 13 : 11;
   const allVisibleSelected =
     items.length > 0 && items.every((item) => selectedKeys.includes(item.key));
 
@@ -137,6 +139,9 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
               <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
                 ESTADO DE STOCK
               </th>
+              <th className="border-r border-[#1e4368] px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-44">
+                Estado Físico
+              </th>
               <th className="px-2.5 py-2.5 text-[11px] font-semibold tracking-wide text-center whitespace-nowrap w-36">
                 CÓD. BARRAS
               </th>
@@ -204,14 +209,19 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
 
                 const isSelected = selectedKeys.includes(item.key);
                 const isSavingUbi = Boolean(savingKeys[item.key]);
+                const isDuplicateHighlighted = highlightedKey === item.key;
+                const isVerifiedFisico =
+                  item.estadoFisico === 'VERIFICADO FÍSICAMENTE';
 
                 return (
                   <tr
                     key={item.key}
-                    className={`border-b border-slate-200 text-[12px] text-slate-900 transition-colors duration-150 ${
-                      isSelected
-                        ? 'bg-cyan-50 hover:bg-cyan-100/70'
-                        : 'odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
+                    className={`border-b text-[12px] text-slate-900 transition-colors duration-150 ${
+                      isDuplicateHighlighted
+                        ? 'border-red-400 bg-red-100 hover:bg-red-100 ring-2 ring-inset ring-red-600'
+                        : isSelected
+                          ? 'border-slate-200 bg-cyan-50 hover:bg-cyan-100/70'
+                          : 'border-slate-200 odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
                     }`}
                   >
                     <td className="border-r border-slate-300 px-2.5 py-2 text-center">
@@ -313,6 +323,24 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       >
                         {item.estadoStock}
                       </span>
+                    </td>
+                    <td className="border-r border-slate-300 px-2 py-1.5 text-center whitespace-nowrap">
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded border tracking-wide ${
+                            isVerifiedFisico
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                              : 'bg-amber-100 text-amber-900 border-amber-400'
+                          }`}
+                        >
+                          {isVerifiedFisico ? 'VERIFICADO FÍSICAMENTE' : 'POR UBICAR'}
+                        </span>
+                        {isVerifiedFisico && item.fechaVerificacionFisica && (
+                          <span className="text-[10px] font-mono-tabular text-emerald-800/90 leading-tight">
+                            {item.fechaVerificacionFisica}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-2.5 py-1.5 text-center whitespace-nowrap">
                       <button

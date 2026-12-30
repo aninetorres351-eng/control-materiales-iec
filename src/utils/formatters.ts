@@ -332,6 +332,8 @@ export function exportWorkbookToXlsx(params: {
         'TOTAL SALIDAS',
         'STOCK ACTUAL',
         'ESTADO DE STOCK',
+        'Estado Físico',
+        'Fecha Verificación',
       ]
     : [
         'CODIGO',
@@ -342,6 +344,8 @@ export function exportWorkbookToXlsx(params: {
         'TOTAL SALIDAS',
         'STOCK ACTUAL',
         'ESTADO DE STOCK',
+        'Estado Físico',
+        'Fecha Verificación',
       ];
   const sortedMasterItems = [...masterItems].sort((a, b) => {
     const cmp = compareByCodigoNatural(a.codigo, b.codigo, 'asc');
@@ -364,6 +368,8 @@ export function exportWorkbookToXlsx(params: {
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
+            item.estadoFisico ?? 'POR UBICAR',
+            item.fechaVerificacionFisica ?? '',
           ]
         : [
             item.codigo,
@@ -374,6 +380,8 @@ export function exportWorkbookToXlsx(params: {
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
+            item.estadoFisico ?? 'POR UBICAR',
+            item.fechaVerificacionFisica ?? '',
           ]
     ),
   ];
@@ -390,6 +398,8 @@ export function exportWorkbookToXlsx(params: {
         { wch: 16 },
         { wch: 16 },
         { wch: 16 },
+        { wch: 24 },
+        { wch: 20 },
       ]
     : [
         { wch: 16 },
@@ -400,6 +410,8 @@ export function exportWorkbookToXlsx(params: {
         { wch: 16 },
         { wch: 16 },
         { wch: 16 },
+        { wch: 24 },
+        { wch: 20 },
       ];
   XLSX.utils.book_append_sheet(workbook, wsMaster, 'Master_General');
 

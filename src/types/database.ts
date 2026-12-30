@@ -63,6 +63,8 @@ export type MainWorkspaceTab =
 
 export type EstadoStock = 'CON STOCK' | 'STOCK BAJO' | 'SIN STOCK';
 
+export type EstadoFisico = 'POR UBICAR' | 'VERIFICADO FÍSICAMENTE';
+
 export interface PerfilUsuario {
   id: string;
   nombre: string;
@@ -120,6 +122,8 @@ export interface IngresoAlmacen {
   tag?: string;
   serie?: string;
   ubicacion?: string;
+  estado_fisico?: EstadoFisico;
+  fecha_verificacion_fisica?: string;
   fecha_ingreso: string;
   documento_guia: string;
   usuario_registro: string;
@@ -152,6 +156,8 @@ export interface MasterStockItem {
   serie?: string;
   ubicacion?: string;
   ubicacionFisica?: string;
+  estadoFisico?: EstadoFisico;
+  fechaVerificacionFisica?: string;
   totalIngresado: number;
   totalSalidas: number;
   stockActual: number;

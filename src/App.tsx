@@ -43,6 +43,10 @@ import { KardexPersonalModal } from './components/KardexPersonalModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MasterStockTable } from './components/MasterStockTable';
 import { MaterialsTable } from './components/MaterialsTable';
+import {
+  PhysicalVerificationBar,
+  type EstadoFisicoFilter,
+} from './components/PhysicalVerificationBar';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
   QuickBarcodeDispatchBar,
@@ -164,6 +168,11 @@ export function App() {
   // Master Filters
   const [filterMasterSearch, setFilterMasterSearch] = useState<string>('');
   const [filterMasterEstado, setFilterMasterEstado] = useState<StockFilter>('TODOS');
+  const [filterMasterEstadoFisico, setFilterMasterEstadoFisico] =
+    useState<EstadoFisicoFilter>('TODOS');
+  const [duplicateLockedKey, setDuplicateLockedKey] = useState<string | null>(null);
+  const [isResetFisicoConfirmOpen, setIsResetFisicoConfirmOpen] = useState<boolean>(false);
+  const [resetFisicoLoading, setResetFisicoLoading] = useState<boolean>(false);
 
   // Sorting: SALIDAS defaults to newest first (fecha_desc); INGRESOS & MASTER default to CODIGO asc
   const [salidasSortBy, setSalidasSortBy] = useState<'fecha_desc' | 'codigo'>('fecha_desc');
@@ -406,7 +415,13 @@ export function App() {
     ) => {
       if (!err || !isSchemaMissingError(err)) return false;
       const msg = (err.message ?? '').toLowerCase();
-      return msg.includes('tag') || msg.includes('serie') || msg.includes('ubicacion');
+      return (
+        msg.includes('tag') ||
+        msg.includes('serie') ||
+        msg.includes('ubicacion') ||
+        msg.includes('estado_fisico') ||
+        msg.includes('fecha_verificacion_fisica')
+      );
     };
 
     const [matInitial, ingInitial, auditInitial] = await Promise.all([
@@ -421,7 +436,7 @@ export function App() {
       supabase
         .from('ingresos_almacen')
         .select(
-          'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+          'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, estado_fisico, fecha_verificacion_fisica, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
         )
         .eq('proyecto', activeProject)
         .order('id', { ascending: false }),
@@ -478,16 +493,25 @@ export function App() {
           ingRes = (await supabase
             .from('ingresos_almacen')
             .select(
-              'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+              'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
             )
             .eq('proyecto', activeProject)
             .order('id', { ascending: false })) as typeof ingInitial;
+          if (ingRes.error && isSchemaMissingError(ingRes.error)) {
+            ingRes = (await supabase
+              .from('ingresos_almacen')
+              .select(
+                'id, proyecto, codigo, descripcion, und, cant, fecha_ingreso, documento_guia, usuario_registro, tipo_movimiento, created_at'
+              )
+              .eq('proyecto', activeProject)
+              .order('id', { ascending: false })) as typeof ingInitial;
+          }
         } else {
           schemaMissingDetected = true;
           ingRes = (await supabase
             .from('ingresos_almacen')
             .select(
-              'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, fecha_ingreso, documento_guia, created_at'
+              'id, proyecto, codigo, descripcion, und, cant, tag, serie, ubicacion, estado_fisico, fecha_verificacion_fisica, fecha_ingreso, documento_guia, created_at'
             )
             .eq('proyecto', activeProject)
             .order('id', { ascending: false })) as typeof ingInitial;
@@ -571,6 +595,11 @@ export function App() {
         tag: item.tag ?? '',
         serie: item.serie ?? '',
         ubicacion: item.ubicacion ?? '',
+        estado_fisico:
+          item.estado_fisico === 'VERIFICADO FÍSICAMENTE'
+            ? 'VERIFICADO FÍSICAMENTE'
+            : 'POR UBICAR',
+        fecha_verificacion_fisica: item.fecha_verificacion_fisica ?? '',
         fecha_ingreso: item.fecha_ingreso ?? '',
         documento_guia: item.documento_guia ?? '',
         usuario_registro: item.usuario_registro ?? '',
@@ -664,6 +693,8 @@ export function App() {
     setActiveTab('salidas');
     setBarcodeItem(null);
     setSelectedMasterKeys([]);
+    setDuplicateLockedKey(null);
+    setIsResetFisicoConfirmOpen(false);
     setIsA4PreviewOpen(false);
     setConfirmAction(null);
     setSalidasSelectionMode(false);
@@ -705,6 +736,9 @@ export function App() {
     setFilterIngresoSearch('');
     setFilterMasterSearch('');
     setFilterMasterEstado('TODOS');
+    setFilterMasterEstadoFisico('TODOS');
+    setDuplicateLockedKey(null);
+    setIsResetFisicoConfirmOpen(false);
   };
 
   const handleCopyProjectSql = async () => {
@@ -869,6 +903,12 @@ export function App() {
         if (filterMasterEstado !== 'TODOS' && item.estadoStock !== filterMasterEstado) {
           return false;
         }
+        if (filterMasterEstadoFisico !== 'TODOS') {
+          const itemFisico = item.estadoFisico ?? 'POR UBICAR';
+          if (itemFisico !== filterMasterEstadoFisico) {
+            return false;
+          }
+        }
         if (
           q &&
           !matchesCodigoQuery(item.codigo, q) &&
@@ -889,7 +929,14 @@ export function App() {
         if (cmp !== 0) return cmp;
         return a.descripcion.localeCompare(b.descripcion);
       });
-  }, [masterItems, filterMasterSearch, filterMasterEstado, showTagSerie, masterCodigoSort]);
+  }, [
+    masterItems,
+    filterMasterSearch,
+    filterMasterEstado,
+    filterMasterEstadoFisico,
+    showTagSerie,
+    masterCodigoSort,
+  ]);
 
   const masterSummary = useMemo(() => {
     let conStock = 0;
@@ -1698,6 +1745,11 @@ export function App() {
       tag: saved.tag ?? (showTagSerie ? (input.tag ?? '').trim() : ''),
       serie: saved.serie ?? (showTagSerie ? (input.serie ?? '').trim() : ''),
       ubicacion: saved.ubicacion ?? (input.ubicacion ?? '').trim(),
+      estado_fisico:
+        saved.estado_fisico === 'VERIFICADO FÍSICAMENTE'
+          ? 'VERIFICADO FÍSICAMENTE'
+          : 'POR UBICAR',
+      fecha_verificacion_fisica: saved.fecha_verificacion_fisica ?? '',
       fecha_ingreso: saved.fecha_ingreso ?? '',
       documento_guia: saved.documento_guia ?? '',
       usuario_registro: saved.usuario_registro || userDisplay,
@@ -1920,6 +1972,185 @@ export function App() {
         detalle: `[${item.codigo || 'S/C'}] ${item.descripcion} · Ubicación: "${prevUbicacion}" -> "${nextUbicacion}" (${matchingIds.length} ingreso(s))`,
       },
     ]);
+  };
+
+  const handleVerifyMasterItemFisico = async (
+    item: MasterStockItem,
+    timestamp: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) {
+      return { ok: false, error: 'Configura la conexión a Supabase antes de verificar.' };
+    }
+
+    const itemNormCode = normalizeMaterialText(item.codigo);
+    const matchingRows = ingresos.filter((ing) => {
+      const ingNormDesc = normalizeMaterialText(ing.descripcion);
+      const ingNormCode = normalizeMaterialText(ing.codigo);
+      if (itemNormCode) {
+        return (
+          ingNormCode === itemNormCode &&
+          (ingNormDesc === item.normalizedDesc || !ingNormDesc)
+        );
+      }
+      return !ingNormCode && ingNormDesc === item.normalizedDesc;
+    });
+
+    if (matchingRows.length === 0) {
+      return { ok: false, error: 'No se encontraron ingresos asociados a este material.' };
+    }
+
+    const matchingIds = matchingRows.map((r) => r.id);
+    const prevSnapshot = new Map(
+      matchingRows.map((r) => [
+        r.id,
+        {
+          estado_fisico: r.estado_fisico ?? ('POR UBICAR' as const),
+          fecha_verificacion_fisica: r.fecha_verificacion_fisica ?? '',
+        },
+      ])
+    );
+
+    setActionError(null);
+    setIngresos((prev) =>
+      prev.map((row) =>
+        matchingIds.includes(row.id)
+          ? {
+              ...row,
+              estado_fisico: 'VERIFICADO FÍSICAMENTE',
+              fecha_verificacion_fisica: timestamp,
+            }
+          : row
+      )
+    );
+
+    const updateRes = await supabase
+      .from('ingresos_almacen')
+      .update({
+        estado_fisico: 'VERIFICADO FÍSICAMENTE',
+        fecha_verificacion_fisica: timestamp,
+      })
+      .eq('proyecto', activeProject)
+      .in('id', matchingIds);
+
+    if (updateRes.error) {
+      const msg = (updateRes.error.message ?? '').toLowerCase();
+      setIngresos((prev) =>
+        prev.map((row) => {
+          const snap = prevSnapshot.get(row.id);
+          return snap ? { ...row, ...snap } : row;
+        })
+      );
+      if (
+        isSchemaMissingError(updateRes.error) &&
+        (msg.includes('estado_fisico') ||
+          msg.includes('fecha_verificacion_fisica') ||
+          msg.includes('proyecto'))
+      ) {
+        setMissingProjectSchema(true);
+        const errText =
+          'Faltan las columnas estado_fisico y fecha_verificacion_fisica en Supabase. Haz clic en "Copiar SQL de Proyectos" y ejecútalo en Supabase.';
+        setActionError(errText);
+        return { ok: false, error: errText };
+      }
+      const errText = `Error al guardar verificación física: ${updateRes.error.message}`;
+      setActionError(errText);
+      return { ok: false, error: errText };
+    }
+
+    await logAudit([
+      {
+        tipo_movimiento: 'VERIFICACIÓN FÍSICA',
+        detalle: `[${item.codigo || 'S/C'}] ${item.descripcion} · Verificado físicamente el ${timestamp}`,
+      },
+    ]);
+
+    return { ok: true };
+  };
+
+  const handleLogDuplicateScan = (item: MasterStockItem) => {
+    void logAudit([
+      {
+        tipo_movimiento: 'BLOQUEO DOBLE PISTOLEO',
+        detalle: `[${item.codigo || 'S/C'}] ${item.descripcion} · Escaneado 2 veces (verificado previamente: ${item.fechaVerificacionFisica || 'N/D'})`,
+      },
+    ]);
+  };
+
+  const handleConfirmResetVerificacionFisica = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser) return;
+
+    setResetFisicoLoading(true);
+    setActionError(null);
+
+    try {
+      const prevRows = ingresos.map((r) => ({
+        id: r.id,
+        estado_fisico: r.estado_fisico ?? ('POR UBICAR' as const),
+        fecha_verificacion_fisica: r.fecha_verificacion_fisica ?? '',
+      }));
+      const prevById = new Map(prevRows.map((r) => [r.id, r]));
+
+      setIngresos((prev) =>
+        prev.map((row) => ({
+          ...row,
+          estado_fisico: 'POR UBICAR',
+          fecha_verificacion_fisica: '',
+        }))
+      );
+
+      const updateRes = await supabase
+        .from('ingresos_almacen')
+        .update({
+          estado_fisico: 'POR UBICAR',
+          fecha_verificacion_fisica: '',
+        })
+        .eq('proyecto', activeProject);
+
+      if (updateRes.error) {
+        setIngresos((prev) =>
+          prev.map((row) => {
+            const snap = prevById.get(row.id);
+            return snap
+              ? {
+                  ...row,
+                  estado_fisico: snap.estado_fisico,
+                  fecha_verificacion_fisica: snap.fecha_verificacion_fisica,
+                }
+              : row;
+          })
+        );
+        const msg = (updateRes.error.message ?? '').toLowerCase();
+        if (
+          isSchemaMissingError(updateRes.error) &&
+          (msg.includes('estado_fisico') ||
+            msg.includes('fecha_verificacion_fisica') ||
+            msg.includes('proyecto'))
+        ) {
+          setMissingProjectSchema(true);
+          setActionError(
+            'Faltan las columnas estado_fisico y fecha_verificacion_fisica en Supabase. Haz clic en "Copiar SQL de Proyectos" y ejecútalo en Supabase.'
+          );
+        } else {
+          setActionError(
+            `Error al reiniciar verificación física: ${updateRes.error.message}`
+          );
+        }
+        return;
+      }
+
+      setDuplicateLockedKey(null);
+      setIsResetFisicoConfirmOpen(false);
+      await logAudit([
+        {
+          tipo_movimiento: 'REINICIO VERIFICACIÓN FÍSICA',
+          detalle: `Todos los materiales del proyecto ${projectMeta.label} regresaron a estado POR UBICAR.`,
+        },
+      ]);
+    } finally {
+      setResetFisicoLoading(false);
+    }
   };
 
   const handleSaveEditedIngreso = async (
@@ -2720,7 +2951,7 @@ export function App() {
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="font-bold">
-                  Faltan columnas de migración en Supabase (<code className="font-mono-tabular">proyecto</code>, <code className="font-mono-tabular">tag</code>, <code className="font-mono-tabular">serie</code>, <code className="font-mono-tabular">ubicacion</code>) para los proyectos IEC, IEC - E&amp;I y F&amp;G - E&amp;I.
+                  Faltan columnas de migración en Supabase (<code className="font-mono-tabular">proyecto</code>, <code className="font-mono-tabular">tag</code>, <code className="font-mono-tabular">serie</code>, <code className="font-mono-tabular">ubicacion</code>, <code className="font-mono-tabular">estado_fisico</code>, <code className="font-mono-tabular">fecha_verificacion_fisica</code>) para los proyectos IEC, IEC - E&amp;I y F&amp;G - E&amp;I.
                 </p>
                 <p className="text-[11px] text-amber-900">
                   Copia el script SQL de migración y ejecútalo una sola vez en el SQL Editor de Supabase (los registros existentes se conservarán bajo <strong>IEC</strong>).
@@ -3289,6 +3520,20 @@ export function App() {
         {/* TAB 3: MASTER GENERAL (Stock) */}
         {activeTab === 'master' && (
           <>
+            <PhysicalVerificationBar
+              key={activeProject}
+              masterItems={masterItems}
+              isConfigured={isConfigured}
+              loading={loading}
+              filterEstadoFisico={filterMasterEstadoFisico}
+              onFilterEstadoFisicoChange={setFilterMasterEstadoFisico}
+              lockedItemKey={duplicateLockedKey}
+              onLockedItemKeyChange={setDuplicateLockedKey}
+              onVerifyItem={handleVerifyMasterItemFisico}
+              onLogDuplicateScan={handleLogDuplicateScan}
+              onRequestReset={() => setIsResetFisicoConfirmOpen(true)}
+            />
+
             <section
               aria-label="Filtros de Master General"
               className="bg-white/95 backdrop-blur-[1px] border border-slate-200 rounded-lg shadow-sm p-3 flex flex-wrap items-end gap-3"
@@ -3351,12 +3596,15 @@ export function App() {
               </div>
 
               <div className="flex items-center gap-2 ml-auto">
-                {(filterMasterSearch.trim() || filterMasterEstado !== 'TODOS') && (
+                {(filterMasterSearch.trim() ||
+                  filterMasterEstado !== 'TODOS' ||
+                  filterMasterEstadoFisico !== 'TODOS') && (
                   <button
                     type="button"
                     onClick={() => {
                       setFilterMasterSearch('');
                       setFilterMasterEstado('TODOS');
+                      setFilterMasterEstadoFisico('TODOS');
                     }}
                     className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -3454,11 +3702,13 @@ export function App() {
               onClearFilters={() => {
                 setFilterMasterSearch('');
                 setFilterMasterEstado('TODOS');
+                setFilterMasterEstadoFisico('TODOS');
               }}
               codigoSortDir={masterCodigoSort}
               onToggleCodigoSort={() =>
                 setMasterCodigoSort((prev) => (prev === 'asc' ? 'desc' : 'asc'))
               }
+              highlightedKey={duplicateLockedKey}
             />
           </>
         )}
@@ -3557,6 +3807,18 @@ export function App() {
         initialProject="TODOS"
         initialDni={activeTab === 'salidas' ? filterDni : ''}
         onClose={() => setIsKardexOpen(false)}
+      />
+
+      <ConfirmModal
+        isOpen={isResetFisicoConfirmOpen}
+        loading={resetFisicoLoading}
+        title={`Reiniciar Verificación Física — ${projectMeta.label}`}
+        description={`¿Estás seguro de reiniciar la verificación física de todos los materiales del proyecto ${projectMeta.label}? Todos los registros regresarán al estado "POR UBICAR" y se borrará la fecha de verificación anterior en Supabase.`}
+        confirmLabel="Sí, reiniciar todo a Por Ubicar"
+        onConfirm={handleConfirmResetVerificacionFisica}
+        onCancel={() => {
+          if (!resetFisicoLoading) setIsResetFisicoConfirmOpen(false);
+        }}
       />
 
       {/* Admin-only Critical Configuration & Bulk Clear Modals */}

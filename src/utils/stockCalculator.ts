@@ -1,4 +1,5 @@
 import type {
+  EstadoFisico,
   EstadoStock,
   IngresoAlmacen,
   MasterStockItem,
@@ -61,6 +62,26 @@ function resolveDisplayedUbicacion(
   return ubicacionFisica;
 }
 
+function parseVerifTimestamp(raw?: string): number {
+  const parsed = parseDispatchDateTime(raw ?? '');
+  if (!parsed.ymd) return 0;
+  const hms = parsed.hms || '00:00:00';
+  let tz = parsed.tz || '-05:00';
+  if (/^[+-]\d{4}$/.test(tz)) {
+    tz = `${tz.slice(0, 3)}:${tz.slice(3)}`;
+  }
+  const ms = Date.parse(`${parsed.ymd}T${hms}${tz}`);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function pickLatestVerifFecha(current: string, candidate: string): string {
+  const cleanA = current.trim();
+  const cleanB = candidate.trim();
+  if (!cleanB) return cleanA;
+  if (!cleanA) return cleanB;
+  return parseVerifTimestamp(cleanB) >= parseVerifTimestamp(cleanA) ? cleanB : cleanA;
+}
+
 export function calculateMasterStock(
   ingresos: IngresoAlmacen[],
   salidas: MaterialIsometrico[]
@@ -104,6 +125,8 @@ export function calculateMasterStock(
           series: string[];
           latestUbicacionFisica: string;
           latestUbicacionRef: IngresoAlmacen | null;
+          isVerified: boolean;
+          latestVerifFecha: string;
           totalIngresado: number;
         }
       >;
@@ -114,6 +137,8 @@ export function calculateMasterStock(
         series: string[];
         latestUbicacionFisica: string;
         latestUbicacionRef: IngresoAlmacen | null;
+        isVerified: boolean;
+        latestVerifFecha: string;
         totalIngresado: number;
       } | null;
     }
@@ -125,6 +150,8 @@ export function calculateMasterStock(
     const qty = Number(ing.cant) || 0;
     const rawUbi = (ing.ubicacion ?? '').trim();
     const hasPhysicalUbi = isPhysicalLocation(rawUbi);
+    const rowVerified = ing.estado_fisico === 'VERIFICADO FÍSICAMENTE';
+    const rowVerifFecha = (ing.fecha_verificacion_fisica ?? '').trim();
 
     if (!normDesc && !normCode) continue;
     const bucketKey = normDesc || `__CODE__:${normCode}`;
@@ -146,6 +173,13 @@ export function calculateMasterStock(
           existing.latestUbicacionFisica = rawUbi;
           existing.latestUbicacionRef = ing;
         }
+        if (rowVerified) {
+          existing.isVerified = true;
+          existing.latestVerifFecha = pickLatestVerifFecha(
+            existing.latestVerifFecha,
+            rowVerifFecha
+          );
+        }
       } else {
         const tags: string[] = [];
         const series: string[] = [];
@@ -159,6 +193,8 @@ export function calculateMasterStock(
           series,
           latestUbicacionFisica: hasPhysicalUbi ? rawUbi : '',
           latestUbicacionRef: hasPhysicalUbi ? ing : null,
+          isVerified: rowVerified,
+          latestVerifFecha: rowVerified ? rowVerifFecha : '',
           totalIngresado: roundQty(qty),
         });
       }
@@ -172,6 +208,13 @@ export function calculateMasterStock(
           bucket.uncoded.latestUbicacionFisica = rawUbi;
           bucket.uncoded.latestUbicacionRef = ing;
         }
+        if (rowVerified) {
+          bucket.uncoded.isVerified = true;
+          bucket.uncoded.latestVerifFecha = pickLatestVerifFecha(
+            bucket.uncoded.latestVerifFecha,
+            rowVerifFecha
+          );
+        }
       } else {
         const tags: string[] = [];
         const series: string[] = [];
@@ -184,6 +227,8 @@ export function calculateMasterStock(
           series,
           latestUbicacionFisica: hasPhysicalUbi ? rawUbi : '',
           latestUbicacionRef: hasPhysicalUbi ? ing : null,
+          isVerified: rowVerified,
+          latestVerifFecha: rowVerified ? rowVerifFecha : '',
           totalIngresado: roundQty(qty),
         };
       }
@@ -203,6 +248,9 @@ export function calculateMasterStock(
     }
     return uncodedUbi || codedUbi;
   };
+
+  const toEstadoFisico = (verified: boolean): EstadoFisico =>
+    verified ? 'VERIFICADO FÍSICAMENTE' : 'POR UBICAR';
 
   const items: MasterStockItem[] = [];
   const stockByDesc = new Map<string, MasterStockItem>();
@@ -227,6 +275,10 @@ export function calculateMasterStock(
         bucket.uncoded.latestUbicacionFisica,
         bucket.uncoded.latestUbicacionRef
       );
+      const mergedVerified = coded.isVerified || bucket.uncoded.isVerified;
+      const mergedVerifFecha = mergedVerified
+        ? pickLatestVerifFecha(coded.latestVerifFecha, bucket.uncoded.latestVerifFecha)
+        : '';
       const totalSalidas = salidasByDesc.get(bucketKey) ?? 0;
       const stockActual = roundQty(mergedIngresado - totalSalidas);
 
@@ -240,6 +292,8 @@ export function calculateMasterStock(
         serie: mergedSeries.join(', '),
         ubicacionFisica,
         ubicacion: resolveDisplayedUbicacion(stockActual, ubicacionFisica),
+        estadoFisico: toEstadoFisico(mergedVerified),
+        fechaVerificacionFisica: mergedVerifFecha,
         totalIngresado: mergedIngresado,
         totalSalidas,
         stockActual,
@@ -269,6 +323,8 @@ export function calculateMasterStock(
             stockActual,
             coded.latestUbicacionFisica
           ),
+          estadoFisico: toEstadoFisico(coded.isVerified),
+          fechaVerificacionFisica: coded.isVerified ? coded.latestVerifFecha : '',
           totalIngresado: coded.totalIngresado,
           totalSalidas: assignedSalidas,
           stockActual,
@@ -302,6 +358,10 @@ export function calculateMasterStock(
           stockActual,
           bucket.uncoded.latestUbicacionFisica
         ),
+        estadoFisico: toEstadoFisico(bucket.uncoded.isVerified),
+        fechaVerificacionFisica: bucket.uncoded.isVerified
+          ? bucket.uncoded.latestVerifFecha
+          : '',
         totalIngresado: bucket.uncoded.totalIngresado,
         totalSalidas,
         stockActual,
