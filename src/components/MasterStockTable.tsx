@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, FilterX, Loader2, MapPin, Package, ScanBarcode } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  FilterX,
+  Loader2,
+  MapPin,
+  Package,
+  ScanBarcode,
+  Trash2,
+} from 'lucide-react';
 import type { MasterStockItem } from '../types/database';
 import { formatQuantity, type CodigoSortDirection } from '../utils/formatters';
 
@@ -13,6 +22,7 @@ interface MasterStockTableProps {
   onToggleSelectAllVisible: () => void;
   onOpenBarcode: (item: MasterStockItem) => void;
   onUpdateUbicacion?: (item: MasterStockItem, nextUbicacion: string) => Promise<void>;
+  onDeleteItem?: (item: MasterStockItem) => void;
   onClearFilters: () => void;
   codigoSortDir?: CodigoSortDirection;
   onToggleCodigoSort?: () => void;
@@ -29,6 +39,7 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
   onToggleSelectAllVisible,
   onOpenBarcode,
   onUpdateUbicacion,
+  onDeleteItem,
   onClearFilters,
   codigoSortDir = 'asc',
   onToggleCodigoSort,
@@ -343,14 +354,27 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onOpenBarcode(item)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1e3a5f] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <ScanBarcode className="w-3.5 h-3.5" />
-                        Etiqueta
-                      </button>
+                      <div className="inline-flex items-center justify-center gap-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => onOpenBarcode(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1e3a5f] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <ScanBarcode className="w-3.5 h-3.5" />
+                          Etiqueta
+                        </button>
+                        {onDeleteItem && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteItem(item)}
+                            title={`Eliminar ${item.codigo || item.descripcion}`}
+                            aria-label={`Eliminar ${item.codigo || item.descripcion}`}
+                            className="inline-flex items-center justify-center p-1 text-red-700 hover:text-red-800 bg-white hover:bg-red-50 border border-red-200 hover:border-red-300 rounded transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

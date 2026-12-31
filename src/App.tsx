@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -173,6 +174,10 @@ export function App() {
   const [duplicateLockedKey, setDuplicateLockedKey] = useState<string | null>(null);
   const [isResetFisicoConfirmOpen, setIsResetFisicoConfirmOpen] = useState<boolean>(false);
   const [resetFisicoLoading, setResetFisicoLoading] = useState<boolean>(false);
+  const [masterDeleteTargets, setMasterDeleteTargets] = useState<MasterStockItem[] | null>(
+    null
+  );
+  const [masterDeleteLoading, setMasterDeleteLoading] = useState<boolean>(false);
 
   // Sorting: SALIDAS defaults to newest first (fecha_desc); INGRESOS & MASTER default to CODIGO asc
   const [salidasSortBy, setSalidasSortBy] = useState<'fecha_desc' | 'codigo'>('fecha_desc');
@@ -695,6 +700,7 @@ export function App() {
     setSelectedMasterKeys([]);
     setDuplicateLockedKey(null);
     setIsResetFisicoConfirmOpen(false);
+    setMasterDeleteTargets(null);
     setIsA4PreviewOpen(false);
     setConfirmAction(null);
     setSalidasSelectionMode(false);
@@ -739,6 +745,7 @@ export function App() {
     setFilterMasterEstadoFisico('TODOS');
     setDuplicateLockedKey(null);
     setIsResetFisicoConfirmOpen(false);
+    setMasterDeleteTargets(null);
   };
 
   const handleCopyProjectSql = async () => {
@@ -2643,6 +2650,111 @@ export function App() {
     }
   };
 
+  const handleConfirmDeleteMasterItems = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !currentUser || !masterDeleteTargets || masterDeleteTargets.length === 0) {
+      return;
+    }
+
+    const targets = masterDeleteTargets;
+    const idsToDeleteSet = new Set<number>();
+
+    // Determine which normalized descriptions have multiple distinct coded groups
+    const codedByDesc = new Map<string, Set<string>>();
+    for (const ing of ingresos) {
+      const desc = normalizeMaterialText(ing.descripcion);
+      const code = normalizeMaterialText(ing.codigo);
+      if (!desc) continue;
+      if (code) {
+        let set = codedByDesc.get(desc);
+        if (!set) {
+          set = new Set();
+          codedByDesc.set(desc, set);
+        }
+        set.add(code);
+      }
+    }
+
+    for (const item of targets) {
+      const itemNormCode = normalizeMaterialText(item.codigo);
+      const itemNormDesc = item.normalizedDesc;
+      const codedCountForDesc = codedByDesc.get(itemNormDesc)?.size ?? 0;
+
+      for (const ing of ingresos) {
+        const ingNormDesc = normalizeMaterialText(ing.descripcion);
+        const ingNormCode = normalizeMaterialText(ing.codigo);
+
+        if (itemNormCode) {
+          const matchesSameCode =
+            ingNormCode === itemNormCode &&
+            (ingNormDesc === itemNormDesc || (!ingNormDesc && itemNormDesc === `__CODE__:${itemNormCode}`));
+          // Also include uncoded rows that were merged into this single coded master item
+          const matchesMergedUncoded =
+            !ingNormCode && ingNormDesc === itemNormDesc && codedCountForDesc === 1;
+          if (matchesSameCode || matchesMergedUncoded) {
+            idsToDeleteSet.add(ing.id);
+          }
+        } else if (!ingNormCode && ingNormDesc === itemNormDesc) {
+          idsToDeleteSet.add(ing.id);
+        }
+      }
+    }
+
+    const idsToDelete = Array.from(idsToDeleteSet);
+    const targetKeys = targets.map((t) => t.key);
+
+    if (idsToDelete.length === 0) {
+      setMasterDeleteTargets(null);
+      return;
+    }
+
+    setMasterDeleteLoading(true);
+    setActionError(null);
+
+    try {
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < idsToDelete.length; i += CHUNK_SIZE) {
+        const chunk = idsToDelete.slice(i, i + CHUNK_SIZE);
+        const { error } = await supabase
+          .from('ingresos_almacen')
+          .delete()
+          .eq('proyecto', activeProject)
+          .in('id', chunk);
+
+        if (error) {
+          setActionError(`Error al eliminar registro(s) en Supabase: ${error.message}`);
+          return;
+        }
+      }
+
+      setIngresos((prev) => prev.filter((row) => !idsToDeleteSet.has(row.id)));
+      setSelectedIngresoIds((prev) => prev.filter((id) => !idsToDeleteSet.has(id)));
+      setSelectedMasterKeys((prev) => prev.filter((key) => !targetKeys.includes(key)));
+      if (duplicateLockedKey && targetKeys.includes(duplicateLockedKey)) {
+        setDuplicateLockedKey(null);
+      }
+      if (barcodeItem && targetKeys.includes(barcodeItem.key)) {
+        setBarcodeItem(null);
+      }
+      setMasterDeleteTargets(null);
+
+      const previewSummary = targets
+        .slice(0, 5)
+        .map((t) => `[${t.codigo || 'S/C'}] ${t.descripcion}`)
+        .join(' | ');
+      const suffix = targets.length > 5 ? ` ... (+${targets.length - 5} más)` : '';
+
+      await logAudit([
+        {
+          tipo_movimiento: 'ELIMINACIÓN EN MASTER GENERAL',
+          detalle: `${targets.length} material(es) / ${idsToDelete.length} registro(s) de ingreso eliminados en ${projectMeta.label}: ${previewSummary}${suffix}`,
+        },
+      ]);
+    } finally {
+      setMasterDeleteLoading(false);
+    }
+  };
+
   if (authChecking) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-700">
@@ -3686,6 +3798,17 @@ export function App() {
                   <Printer className="w-3.5 h-3.5" />
                   Imprimir Etiquetas 75×43 ({selectedMasterItems.length} seleccionadas)
                 </button>
+
+                {selectedMasterItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMasterDeleteTargets(selectedMasterItems)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-red-700 hover:bg-red-800 rounded transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Eliminar Seleccionados ({selectedMasterItems.length})
+                  </button>
+                )}
               </div>
             </div>
 
@@ -3699,6 +3822,7 @@ export function App() {
               onToggleSelectAllVisible={handleToggleSelectAllVisibleMaster}
               onOpenBarcode={setBarcodeItem}
               onUpdateUbicacion={handleUpdateMasterUbicacion}
+              onDeleteItem={(item) => setMasterDeleteTargets([item])}
               onClearFilters={() => {
                 setFilterMasterSearch('');
                 setFilterMasterEstado('TODOS');
@@ -3818,6 +3942,18 @@ export function App() {
         onConfirm={handleConfirmResetVerificacionFisica}
         onCancel={() => {
           if (!resetFisicoLoading) setIsResetFisicoConfirmOpen(false);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={masterDeleteTargets !== null && masterDeleteTargets.length > 0}
+        loading={masterDeleteLoading}
+        title={`Eliminar Registros — ${projectMeta.label}`}
+        description={`¿Estás seguro de que deseas eliminar ${masterDeleteTargets?.length ?? 0} registro(s)? Esta acción no se puede deshacer`}
+        confirmLabel="Sí, eliminar"
+        onConfirm={handleConfirmDeleteMasterItems}
+        onCancel={() => {
+          if (!masterDeleteLoading) setMasterDeleteTargets(null);
         }}
       />
 
