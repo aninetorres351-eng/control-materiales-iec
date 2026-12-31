@@ -2628,6 +2628,41 @@ export function App() {
     [masterItems, selectedMasterKeys]
   );
 
+  const hasIngresosFilters = Boolean(filterIngresoSearch.trim());
+  const hasMasterFilters =
+    Boolean(filterMasterSearch.trim()) ||
+    filterMasterEstado !== 'TODOS' ||
+    filterMasterEstadoFisico !== 'TODOS' ||
+    selectedMasterItems.length > 0;
+
+  const hasAnyActiveExportFilter =
+    hasMasterFilters ||
+    hasIngresosFilters ||
+    hasSalidasFilters ||
+    (salidasSelectionMode && selectedSalidaIds.length > 0) ||
+    (ingresosSelectionMode && selectedIngresoIds.length > 0);
+
+  const exportMasterRows = useMemo(() => {
+    if (selectedMasterItems.length > 0) {
+      return selectedMasterItems;
+    }
+    return filteredMasterItems;
+  }, [selectedMasterItems, filteredMasterItems]);
+
+  const exportIngresosRows = useMemo(() => {
+    if (ingresosSelectionMode && selectedIngresoIds.length > 0) {
+      return filteredIngresos.filter((row) => selectedIngresoIds.includes(row.id));
+    }
+    return filteredIngresos;
+  }, [ingresosSelectionMode, selectedIngresoIds, filteredIngresos]);
+
+  const exportSalidasRows = useMemo(() => {
+    if (salidasSelectionMode && selectedSalidaIds.length > 0) {
+      return filteredMaterials.filter((row) => selectedSalidaIds.includes(row.id));
+    }
+    return filteredMaterials;
+  }, [salidasSelectionMode, selectedSalidaIds, filteredMaterials]);
+
   const handleToggleSelectMasterKey = (key: string) => {
     setSelectedMasterKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -2843,22 +2878,33 @@ export function App() {
               type="button"
               onClick={() =>
                 exportWorkbookToXlsx({
-                  masterItems,
-                  ingresos,
-                  salidas: materials,
+                  masterItems: exportMasterRows,
+                  codeLookupItems: masterItems,
+                  ingresos: exportIngresosRows,
+                  salidas: exportSalidasRows,
                   auditLogs,
                   proyecto: activeProject,
+                  isFiltered: hasAnyActiveExportFilter,
                 })
               }
               disabled={
-                masterItems.length === 0 &&
-                ingresos.length === 0 &&
-                materials.length === 0
+                exportMasterRows.length === 0 &&
+                exportIngresosRows.length === 0 &&
+                exportSalidasRows.length === 0
+              }
+              title={
+                hasAnyActiveExportFilter
+                  ? `Exportar solo registros filtrados/seleccionados (Master: ${exportMasterRows.length}, Ingresos: ${exportIngresosRows.length}, Salidas: ${exportSalidasRows.length})`
+                  : `Exportar inventario completo del proyecto ${projectMeta.label}`
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/40 disabled:opacity-50 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Exportar a Excel (.xlsx)
+              <span>
+                {hasAnyActiveExportFilter
+                  ? 'Exportar a Excel (Filtrado)'
+                  : 'Exportar a Excel (.xlsx)'}
+              </span>
             </button>
 
             <PWAInstallButton variant="header" />
@@ -3284,17 +3330,23 @@ export function App() {
                   type="button"
                   onClick={() =>
                     exportSalidasToXlsx({
-                      salidas: filteredMaterials,
+                      salidas: exportSalidasRows,
                       masterItems,
                       proyecto: activeProject,
+                      isFiltered:
+                        hasSalidasFilters ||
+                        (salidasSelectionMode && selectedSalidaIds.length > 0),
                     })
                   }
-                  disabled={!isConfigured || filteredMaterials.length === 0}
+                  disabled={!isConfigured || exportSalidasRows.length === 0}
                   title="Exportar las filas visibles según los filtros activos a Excel (.xlsx)"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Exportar Salidas
+                  {hasSalidasFilters ||
+                  (salidasSelectionMode && selectedSalidaIds.length > 0)
+                    ? `Exportar Salidas (${exportSalidasRows.length})`
+                    : 'Exportar Salidas'}
                 </button>
                 {isAdmin && (
                   <ClearMenuButton

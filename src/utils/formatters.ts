@@ -300,18 +300,22 @@ export function compareByFechaSalidaDesc(
 
 export function exportWorkbookToXlsx(params: {
   masterItems: MasterStockItem[];
+  codeLookupItems?: MasterStockItem[];
   ingresos: IngresoAlmacen[];
   salidas: MaterialIsometrico[];
   auditLogs?: HistorialAuditoria[];
   proyecto?: ProjectCode;
+  isFiltered?: boolean;
   filename?: string;
 }): void {
   const {
     masterItems,
+    codeLookupItems,
     ingresos,
     salidas,
     auditLogs = [],
     proyecto = 'IEC',
+    isFiltered = false,
     filename,
   } = params;
   const projectMeta = getProjectMeta(proyecto);
@@ -514,7 +518,7 @@ export function exportWorkbookToXlsx(params: {
 
   // Sheet 3: Salidas_Isometricos
   const codeByDesc = new Map<string, string>();
-  for (const item of masterItems) {
+  for (const item of codeLookupItems ?? masterItems) {
     if (item.codigo && !codeByDesc.has(item.normalizedDesc)) {
       codeByDesc.set(item.normalizedDesc, item.codigo);
     }
@@ -623,16 +627,18 @@ export function exportWorkbookToXlsx(params: {
   XLSX.utils.book_append_sheet(workbook, wsAudit, 'Auditoria_Movimientos');
 
   const now = new Date();
+  const todayYmd = getPeruTodayYmd(now);
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
     now.getDate()
   ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(
     now.getMinutes()
   ).padStart(2, '0')}`;
 
-  XLSX.writeFile(
-    workbook,
-    filename ?? `Control_Materiales_${projectMeta.fileSlug}_Malvinas_${stamp}.xlsx`
-  );
+  const defaultFilename = isFiltered
+    ? `Inventario_${projectMeta.fileSlug}_FILTRADO_${todayYmd}.xlsx`
+    : `Control_Materiales_${projectMeta.fileSlug}_Malvinas_${stamp}.xlsx`;
+
+  XLSX.writeFile(workbook, filename ?? defaultFilename);
 }
 
 /**
@@ -643,9 +649,10 @@ export function exportSalidasToXlsx(params: {
   salidas: MaterialIsometrico[];
   masterItems: MasterStockItem[];
   proyecto?: ProjectCode;
+  isFiltered?: boolean;
   filename?: string;
 }): void {
-  const { salidas, masterItems, proyecto = 'IEC', filename } = params;
+  const { salidas, masterItems, proyecto = 'IEC', isFiltered = false, filename } = params;
   const projectMeta = getProjectMeta(proyecto);
 
   const codeByDesc = new Map<string, string>();
@@ -719,8 +726,8 @@ export function exportSalidasToXlsx(params: {
   XLSX.utils.book_append_sheet(workbook, ws, 'Salidas_Isometricos');
 
   const todayYmd = getPeruTodayYmd();
-  XLSX.writeFile(
-    workbook,
-    filename ?? `reporte_salidas_${projectMeta.fileSlug}_${todayYmd}.xlsx`
-  );
+  const defaultFilename = isFiltered
+    ? `reporte_salidas_${projectMeta.fileSlug}_FILTRADO_${todayYmd}.xlsx`
+    : `reporte_salidas_${projectMeta.fileSlug}_${todayYmd}.xlsx`;
+  XLSX.writeFile(workbook, filename ?? defaultFilename);
 }
