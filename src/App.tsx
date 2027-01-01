@@ -2985,11 +2985,11 @@ export function App() {
             onClick={() => setActiveTab('salidas')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'salidas'
-                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
-                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+                ? 'border-orange-600 text-[#0f2942] bg-orange-50/70'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-orange-50/40'
             }`}
           >
-            <Layers className="w-4 h-4 text-cyan-700" />
+            <Layers className="w-4 h-4 text-orange-600 shrink-0" />
             SALIDAS
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({materials.length})
@@ -3001,11 +3001,11 @@ export function App() {
             onClick={() => setActiveTab('ingresos')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'ingresos'
-                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
-                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+                ? 'border-emerald-600 text-[#0f2942] bg-emerald-50/70'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-emerald-50/40'
             }`}
           >
-            <PackagePlus className="w-4 h-4 text-cyan-700" />
+            <PackagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
             INGRESOS DE ALMACÉN
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({ingresos.length})
@@ -3017,11 +3017,11 @@ export function App() {
             onClick={() => setActiveTab('master')}
             className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'master'
-                ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
-                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+                ? 'border-blue-600 text-[#0f2942] bg-blue-50/70'
+                : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-blue-50/40'
             }`}
           >
-            <PackageCheck className="w-4 h-4 text-cyan-700" />
+            <PackageCheck className="w-4 h-4 text-blue-600 shrink-0" />
             MASTER GENERAL (Stock)
             <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
               ({masterItems.length})
@@ -3034,11 +3034,11 @@ export function App() {
               onClick={() => setActiveTab('auditoria')}
               className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'auditoria'
-                  ? 'border-cyan-600 text-[#0f2942] bg-cyan-50/60'
-                  : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
+                  ? 'border-purple-600 text-[#0f2942] bg-purple-50/70'
+                  : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-purple-50/40'
               }`}
             >
-              <ClipboardList className="w-4 h-4 text-cyan-700" />
+              <ClipboardList className="w-4 h-4 text-purple-600 shrink-0" />
               Historial / Auditoría
               <span className="font-mono-tabular text-[11px] font-medium text-slate-500">
                 ({auditLogs.length})
@@ -3056,7 +3056,7 @@ export function App() {
                   : 'border-transparent text-slate-600 hover:text-[#0f2942] hover:bg-slate-50'
               }`}
             >
-              <ShieldCheck className="w-4 h-4 text-cyan-700" />
+              <ShieldCheck className="w-4 h-4 text-cyan-700 shrink-0" />
               Usuarios
             </button>
           )}
@@ -3075,6 +3075,18 @@ export function App() {
           </span>
           {PROJECTS.map((project) => {
             const isSelected = activeProject === project.code;
+            const projectBtnClasses =
+              project.code === 'IEC'
+                ? isSelected
+                  ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                  : 'bg-blue-50/70 text-blue-900 border-blue-300 hover:bg-blue-100'
+                : project.code === 'ELECTRICO'
+                  ? isSelected
+                    ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                    : 'bg-teal-50/70 text-teal-800 border-teal-300 hover:bg-teal-100'
+                  : isSelected
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                    : 'bg-amber-50/70 text-amber-800 border-amber-300 hover:bg-amber-100';
             return (
               <button
                 key={project.code}
@@ -3082,11 +3094,7 @@ export function App() {
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => handleSelectProject(project.code)}
-                className={`px-4 py-1.5 text-xs font-bold tracking-wide rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#0f2942] text-white border-[#0f2942] shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-[#0f2942]'
-                }`}
+                className={`px-4 py-1.5 text-xs font-bold tracking-wide rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${projectBtnClasses}`}
               >
                 {project.label}
               </button>
