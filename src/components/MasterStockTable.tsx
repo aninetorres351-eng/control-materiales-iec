@@ -211,9 +211,12 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       ? 'bg-yellow-100 text-amber-950 border-yellow-400'
                       : 'bg-red-100 text-red-900 border-red-300';
 
+                const isOutOfStock =
+                  item.stockActual <= 0 || item.estadoStock === 'SIN STOCK';
+
                 const stockCellClass =
                   item.stockActual <= 0
-                    ? 'text-red-800 bg-red-50/70'
+                    ? 'text-red-900 bg-red-100/90'
                     : item.estadoStock === 'STOCK BAJO'
                       ? 'text-amber-900 bg-yellow-50/70'
                       : 'text-slate-900';
@@ -230,9 +233,13 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                     className={`border-b text-[12px] text-slate-900 transition-colors duration-150 ${
                       isDuplicateHighlighted
                         ? 'border-red-400 bg-red-100 hover:bg-red-100 ring-2 ring-inset ring-red-600'
-                        : isSelected
-                          ? 'border-slate-200 bg-cyan-50 hover:bg-cyan-100/70'
-                          : 'border-slate-200 odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
+                        : isSelected && isOutOfStock
+                          ? 'border-red-200 bg-red-100 hover:bg-red-100/90 ring-1 ring-inset ring-cyan-600'
+                          : isSelected
+                            ? 'border-slate-200 bg-cyan-50 hover:bg-cyan-100/70'
+                            : isOutOfStock
+                              ? 'border-red-200 bg-red-50 hover:bg-red-100'
+                              : 'border-slate-200 odd:bg-white even:bg-slate-50/70 hover:bg-cyan-50/60'
                     }`}
                   >
                     <td className="border-r border-slate-300 px-2 py-2 text-center w-9 whitespace-nowrap">
