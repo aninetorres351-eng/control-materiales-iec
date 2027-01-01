@@ -343,22 +343,35 @@ export const MasterStockTable: React.FC<MasterStockTableProps> = ({
                       </span>
                     </td>
                     <td className="border-r border-slate-300 px-2 py-1.5 text-center whitespace-nowrap">
-                      <div className="flex flex-col items-center gap-0.5 whitespace-nowrap">
+                      {isOutOfStock ? (
                         <span
-                          className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded border tracking-wide whitespace-nowrap ${
-                            isVerifiedFisico
-                              ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
-                              : 'bg-amber-100 text-amber-900 border-amber-400'
-                          }`}
+                          title={
+                            isVerifiedFisico && item.fechaVerificacionFisica
+                              ? `Sin stock restante · Verificado previamente: ${item.fechaVerificacionFisica}`
+                              : 'Material sin stock restante en almacén'
+                          }
+                          className="inline-block px-2 py-0.5 text-[10px] font-bold rounded border tracking-wide whitespace-nowrap bg-slate-200 text-slate-700 border-slate-300"
                         >
-                          {isVerifiedFisico ? 'VERIFICADO FÍSICAMENTE' : 'POR UBICAR'}
+                          DESPACHADO
                         </span>
-                        {isVerifiedFisico && item.fechaVerificacionFisica && (
-                          <span className="text-[10px] font-mono-tabular text-emerald-800/90 leading-tight whitespace-nowrap">
-                            {item.fechaVerificacionFisica}
+                      ) : (
+                        <div className="flex flex-col items-center gap-0.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded border tracking-wide whitespace-nowrap ${
+                              isVerifiedFisico
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                                : 'bg-amber-100 text-amber-900 border-amber-400'
+                            }`}
+                          >
+                            {isVerifiedFisico ? 'VERIFICADO FÍSICAMENTE' : 'POR UBICAR'}
                           </span>
-                        )}
-                      </div>
+                          {isVerifiedFisico && item.fechaVerificacionFisica && (
+                            <span className="text-[10px] font-mono-tabular text-emerald-800/90 leading-tight whitespace-nowrap">
+                              {item.fechaVerificacionFisica}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-1.5 text-center whitespace-nowrap">
                       <div className="inline-flex items-center justify-center gap-1 whitespace-nowrap">

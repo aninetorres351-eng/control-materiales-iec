@@ -359,8 +359,17 @@ export function exportWorkbookToXlsx(params: {
 
   const masterData = [
     masterHeaders,
-    ...sortedMasterItems.map((item) =>
-      showTagSerie
+    ...sortedMasterItems.map((item) => {
+      const isOutOfStock =
+        item.stockActual <= 0 || item.estadoStock === 'SIN STOCK';
+      const displayedEstadoFisico = isOutOfStock
+        ? 'DESPACHADO'
+        : (item.estadoFisico ?? 'POR UBICAR');
+      const displayedFechaVerif = isOutOfStock
+        ? ''
+        : (item.fechaVerificacionFisica ?? '');
+
+      return showTagSerie
         ? [
             item.codigo,
             item.descripcion,
@@ -372,8 +381,8 @@ export function exportWorkbookToXlsx(params: {
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
-            item.estadoFisico ?? 'POR UBICAR',
-            item.fechaVerificacionFisica ?? '',
+            displayedEstadoFisico,
+            displayedFechaVerif,
           ]
         : [
             item.codigo,
@@ -384,10 +393,10 @@ export function exportWorkbookToXlsx(params: {
             item.totalSalidas,
             item.stockActual,
             item.estadoStock,
-            item.estadoFisico ?? 'POR UBICAR',
-            item.fechaVerificacionFisica ?? '',
-          ]
-    ),
+            displayedEstadoFisico,
+            displayedFechaVerif,
+          ];
+    }),
   ];
   const wsMaster = XLSX.utils.aoa_to_sheet(masterData);
   wsMaster['!cols'] = showTagSerie

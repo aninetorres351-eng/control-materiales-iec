@@ -176,6 +176,9 @@ export const PhysicalVerificationBar: React.FC<PhysicalVerificationBarProps> = (
     let verificados = 0;
     let porUbicar = 0;
     for (const item of masterItems) {
+      if (item.stockActual <= 0 || item.estadoStock === 'SIN STOCK') {
+        continue;
+      }
       if (item.estadoFisico === 'VERIFICADO FÍSICAMENTE') {
         verificados += 1;
       } else {

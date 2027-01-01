@@ -911,6 +911,9 @@ export function App() {
           return false;
         }
         if (filterMasterEstadoFisico !== 'TODOS') {
+          if (item.stockActual <= 0 || item.estadoStock === 'SIN STOCK') {
+            return false;
+          }
           const itemFisico = item.estadoFisico ?? 'POR UBICAR';
           if (itemFisico !== filterMasterEstadoFisico) {
             return false;
